@@ -30,6 +30,7 @@ from app.domain.enums import (
     GenderFilter,
     ParticipantStatus,
     PartnerStatus,
+    PaymentMode,
     ShareStatus,
     SlotStatus,
 )
@@ -156,6 +157,19 @@ class RefreshToken(Base):
     user: Mapped[User] = relationship()
 
 
+class PhoneAuthChallenge(Base):
+    __tablename__ = "phone_auth_challenges"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    phone: Mapped[str] = mapped_column(String(20), index=True, nullable=False)
+    code_hash: Mapped[str] = mapped_column(String(128), nullable=False)
+    provider_call_id: Mapped[str | None] = mapped_column(String(80))
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class Club(Base):
     __tablename__ = "clubs"
 
@@ -269,6 +283,11 @@ class Booking(Base):
     total_price: Mapped[int] = mapped_column(Integer, nullable=False)
     players_count: Mapped[int] = mapped_column(Integer, nullable=False)
     share_price: Mapped[int] = mapped_column(Integer, nullable=False)
+    payment_mode: Mapped[PaymentMode] = mapped_column(
+        enum_type(PaymentMode),
+        default=PaymentMode.split,
+        server_default=PaymentMode.split.value,
+    )
     status: Mapped[BookingStatus] = mapped_column(
         enum_type(BookingStatus),
         default=BookingStatus.confirmed,

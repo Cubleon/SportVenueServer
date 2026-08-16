@@ -31,6 +31,11 @@ class ShareStatus(str, Enum):
     cancelled = "cancelled"
 
 
+class PaymentMode(str, Enum):
+    full = "full"
+    split = "split"
+
+
 class GameType(str, Enum):
     open = "open"
     approval = "approval"

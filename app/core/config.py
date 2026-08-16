@@ -36,6 +36,11 @@ class Settings:
     access_token_minutes: int = _int_env("ACCESS_TOKEN_MINUTES", 15)
     refresh_token_days: int = _int_env("REFRESH_TOKEN_DAYS", 30)
 
+    sms_ru_api_id: str = os.getenv("SMS_RU_API_ID", "")
+    sms_ru_base_url: str = os.getenv("SMS_RU_BASE_URL", "https://sms.ru")
+    phone_challenge_minutes: int = _int_env("PHONE_CHALLENGE_MINUTES", 5)
+    phone_challenge_max_attempts: int = _int_env("PHONE_CHALLENGE_MAX_ATTEMPTS", 5)
+
     slot_lock_minutes: int = _int_env("SLOT_LOCK_MINUTES", 5)
     split_collection_hours: int = _int_env("SPLIT_COLLECTION_HOURS", 24)
 

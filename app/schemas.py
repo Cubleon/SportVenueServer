@@ -11,6 +11,7 @@ from app.domain.enums import (
     GenderFilter,
     ParticipantStatus,
     PartnerStatus,
+    PaymentMode,
     ShareStatus,
     SlotStatus,
 )
@@ -27,9 +28,19 @@ class TokenPair(APIModel):
     expires_at: datetime
 
 
-class PhoneLoginIn(APIModel):
+class PhoneCallStartIn(APIModel):
     phone: str
     consent_accepted: bool
+
+
+class PhoneCallStartOut(APIModel):
+    challenge_id: UUID
+    expires_at: datetime
+
+
+class PhoneCallVerifyIn(APIModel):
+    challenge_id: UUID
+    code: str = Field(pattern=r"^\d{4}$")
 
 
 class RefreshTokenIn(APIModel):
@@ -160,6 +171,7 @@ class BookingRead(APIModel):
     total_price: int
     players_count: int
     share_price: int
+    payment_mode: PaymentMode
     status: BookingStatus
     invite_token: str
     expires_at: datetime | None = None
@@ -170,6 +182,7 @@ class BookingRead(APIModel):
 class BookingCreateIn(SlotLockIn):
     venue_id: str
     players: int = Field(ge=1, le=30)
+    payment_mode: PaymentMode = PaymentMode.split
 
 
 class BookingJoinShareIn(APIModel):

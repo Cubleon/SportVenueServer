@@ -145,6 +145,7 @@ def booking_read(booking: Booking) -> BookingRead:
         total_price=booking.total_price,
         players_count=booking.players_count,
         share_price=booking.share_price,
+        payment_mode=booking.payment_mode,
         status=booking.status,
         invite_token=booking.invite_token,
         expires_at=booking.expires_at,

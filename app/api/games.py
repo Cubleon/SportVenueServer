@@ -16,6 +16,7 @@ from app.domain.enums import (
     GameType,
     Gender,
     GenderFilter,
+    PaymentMode,
     ParticipantStatus,
     ShareStatus,
     SlotStatus,
@@ -145,6 +146,7 @@ async def create_game(
         total_price=slot.price,
         players_count=payload.capacity,
         share_price=price_per_person,
+        payment_mode=PaymentMode.split,
         status=(
             BookingStatus.collecting_shares
             if payload.capacity > 1
@@ -168,6 +170,7 @@ async def create_game(
         gender_filter=payload.gender_filter,
         price_per_person=price_per_person,
         invite_token=new_invite_token("game"),
+        participants=[],
     )
     session.add(game)
     await session.flush()
@@ -179,6 +182,7 @@ async def create_game(
     session.add(participant)
     await session.flush()
     game.booking = booking
+    game.participants.append(participant)
     await create_participant_share(
         session,
         game=game,
@@ -228,6 +232,7 @@ async def join_game(
             else ParticipantStatus.joined
         ),
     )
+    game.participants.append(participant)
     session.add(participant)
     await session.flush()
 

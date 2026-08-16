@@ -11,7 +11,7 @@ from app.core.config import settings
 from app.core.dependencies import get_current_user
 from app.core.security import utcnow
 from app.db.session import get_session
-from app.domain.enums import BookingStatus, ShareStatus, SlotStatus
+from app.domain.enums import BookingStatus, PaymentMode, ShareStatus, SlotStatus
 from app.models import Booking, BookingShare, User, Venue
 from app.schemas import BookingCreateIn, BookingJoinShareIn, BookingRead
 from app.services.serialization import booking_read
@@ -73,6 +73,7 @@ async def create_booking(
     slot.status = SlotStatus.booked
     total_price = slot.price
     share_price = math.ceil(total_price / payload.players)
+    is_split_payment = payload.payment_mode == PaymentMode.split
     booking = Booking(
         organizer_id=user.id,
         venue_id=venue.id,
@@ -80,15 +81,16 @@ async def create_booking(
         total_price=total_price,
         players_count=payload.players,
         share_price=share_price,
+        payment_mode=payload.payment_mode,
         status=(
             BookingStatus.collecting_shares
-            if payload.players > 1
+            if is_split_payment and payload.players > 1
             else BookingStatus.confirmed
         ),
         invite_token=new_invite_token("booking"),
         expires_at=(
             utcnow() + timedelta(hours=settings.split_collection_hours)
-            if payload.players > 1
+            if is_split_payment and payload.players > 1
             else None
         ),
     )
@@ -98,7 +100,7 @@ async def create_booking(
     share = BookingShare(
         booking_id=booking.id,
         user_id=user.id,
-        amount=share_price,
+        amount=share_price if is_split_payment else total_price,
         status=ShareStatus.joined,
     )
     session.add(share)
