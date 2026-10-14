@@ -36,6 +36,7 @@ def user_read(user: User) -> UserRead:
     return UserRead(
         id=user.id,
         phone=user.phone,
+        email=user.email,
         name=user.name,
         last_name=user.last_name,
         avatar_url=user.avatar_url,
@@ -157,7 +158,7 @@ def booking_read(booking: Booking) -> BookingRead:
 def participant_read(participant: GameParticipant) -> GameParticipantRead:
     user = participant.user
     name = " ".join(part for part in [user.name, user.last_name] if part) or None
-    initial = (user.name or user.phone[-2:] or "?")[0].upper()
+    initial = (user.name or (user.phone or "")[-2:] or "?")[0].upper()
     return GameParticipantRead(
         id=participant.id,
         user_id=participant.user_id,

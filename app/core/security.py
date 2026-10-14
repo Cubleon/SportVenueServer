@@ -28,6 +28,26 @@ def normalize_phone(phone: str) -> str:
     return f"+{digits}"
 
 
+def normalize_email(email: str) -> str:
+    email = email.strip().lower()
+    if len(email) > 254 or not re.fullmatch(
+        r"[a-z0-9!#$%&'*+/=?^_`{|}~.-]+@[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,63}", email
+    ):
+        raise ValueError("email must be a valid address")
+    local, domain = email.rsplit("@", 1)
+    if len(local) > 64 or local.startswith(".") or local.endswith(".") or ".." in email:
+        raise ValueError("email must be a valid address")
+    if any(not label or label.startswith("-") or label.endswith("-") or len(label) > 63
+           for label in domain.split(".")):
+        raise ValueError("email must be a valid address")
+    if domain in {"gmail.com", "googlemail.com"}:
+        local = local.split("+", 1)[0].replace(".", "")
+        if not re.fullmatch(r"[a-z0-9]+", local):
+            raise ValueError("email must be a valid Gmail address")
+        domain = "gmail.com"
+    return f"{local}@{domain}"
+
+
 def hash_secret(value: str) -> str:
     return hmac.new(
         settings.jwt_secret.encode("utf-8"),

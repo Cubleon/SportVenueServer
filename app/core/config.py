@@ -39,7 +39,14 @@ class Settings:
     sms_ru_api_id: str = os.getenv("SMS_RU_API_ID", "")
     sms_ru_base_url: str = os.getenv("SMS_RU_BASE_URL", "https://sms.ru")
     phone_challenge_minutes: int = _int_env("PHONE_CHALLENGE_MINUTES", 5)
-    phone_challenge_max_attempts: int = _int_env("PHONE_CHALLENGE_MAX_ATTEMPTS", 5)
+
+    smtp_host: str = os.getenv("SMTP_HOST", "smtp.gmail.com")
+    smtp_port: int = _int_env("SMTP_PORT", 587)
+    smtp_username: str = os.getenv("SMTP_USERNAME", "")
+    smtp_password: str = os.getenv("SMTP_PASSWORD", "")
+    smtp_from_name: str = os.getenv("SMTP_FROM_NAME", "SportVenue")
+    email_challenge_minutes: int = _int_env("EMAIL_CHALLENGE_MINUTES", 5)
+    email_challenge_max_attempts: int = _int_env("EMAIL_CHALLENGE_MAX_ATTEMPTS", 5)
 
     slot_lock_minutes: int = _int_env("SLOT_LOCK_MINUTES", 5)
     split_collection_hours: int = _int_env("SPLIT_COLLECTION_HOURS", 24)

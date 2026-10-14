@@ -1,6 +1,9 @@
 from datetime import date, datetime
 from uuid import UUID
 
+from app.services.sms_ru import CallStatus
+from app.core.security import normalize_email
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.domain.enums import (
@@ -36,11 +39,40 @@ class PhoneCallStartIn(APIModel):
 class PhoneCallStartOut(APIModel):
     challenge_id: UUID
     expires_at: datetime
+    call_phone: str
+    call_phone_pretty: str
 
 
-class PhoneCallVerifyIn(APIModel):
+class PhoneCallStatusIn(APIModel):
     challenge_id: UUID
-    code: str = Field(pattern=r"^\d{4}$")
+
+
+class PhoneCallStatusOut(APIModel):
+    status: CallStatus
+    tokens: TokenPair | None = None
+
+
+class EmailStartIn(APIModel):
+    email: str = Field(max_length=254)
+    consent_accepted: bool
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, value: str) -> str:
+        normalize_email(value)
+        # Preserve the delivery address; canonicalization is for identity/limits.
+        return value.strip().lower()
+
+
+class EmailStartOut(APIModel):
+    challenge_id: UUID
+    expires_at: datetime
+    resend_available_at: datetime
+
+
+class EmailVerifyIn(APIModel):
+    challenge_id: UUID
+    code: str = Field(min_length=6, max_length=6, pattern=r"^[0-9]{6}$")
 
 
 class RefreshTokenIn(APIModel):
@@ -57,7 +89,8 @@ class SportRead(APIModel):
 
 class UserRead(APIModel):
     id: UUID
-    phone: str
+    phone: str | None = None
+    email: str | None = None
     name: str | None = None
     last_name: str | None = None
     avatar_url: str | None = None
@@ -87,8 +120,8 @@ class UserUpdateIn(APIModel):
         if value is None:
             return value
         unique = list(dict.fromkeys(value))
-        if not 1 <= len(unique) <= 6:
-            raise ValueError("select from 1 to 6 sports")
+        if len(unique) > 6:
+            raise ValueError("select at most 6 sports")
         return unique
 
 

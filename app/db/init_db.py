@@ -11,6 +11,15 @@ async def init_database() -> None:
 
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+            await conn.execute(text("ALTER TABLE users ALTER COLUMN phone DROP NOT NULL"))
+            await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS email VARCHAR(254)"))
+            await conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_email ON users (email)"))
+            # Earlier email-login deployments created this table without a
+            # delivery marker. create_all cannot add it to an existing table.
+            await conn.execute(text(
+                "ALTER TABLE email_auth_challenges "
+                "ADD COLUMN IF NOT EXISTS provider_email_id VARCHAR(80)"
+            ))
             # `create_all` does not add columns to an existing local MVP
             # database. Keep pre-integration volumes compatible until proper
             # Alembic migrations replace AUTO_CREATE_TABLES.

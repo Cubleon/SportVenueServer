@@ -114,7 +114,8 @@ class User(Base):
     __tablename__ = "users"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    phone: Mapped[str] = mapped_column(String(20), unique=True, index=True, nullable=False)
+    phone: Mapped[str | None] = mapped_column(String(20), unique=True, index=True)
+    email: Mapped[str | None] = mapped_column(String(254), unique=True, index=True)
     name: Mapped[str | None] = mapped_column(String(80))
     last_name: Mapped[str | None] = mapped_column(String(80))
     avatar_url: Mapped[str | None] = mapped_column(String(500))
@@ -157,15 +158,28 @@ class RefreshToken(Base):
     user: Mapped[User] = relationship()
 
 
-class PhoneAuthChallenge(Base):
-    __tablename__ = "phone_auth_challenges"
+class PhoneCallChallenge(Base):
+    # Separate from legacy code challenges, which cannot authorize this flow.
+    __tablename__ = "phone_call_challenges"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     phone: Mapped[str] = mapped_column(String(20), index=True, nullable=False)
-    code_hash: Mapped[str] = mapped_column(String(128), nullable=False)
-    provider_call_id: Mapped[str | None] = mapped_column(String(80))
-    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    provider_check_id: Mapped[str] = mapped_column(String(80), nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class EmailAuthChallenge(Base):
+    __tablename__ = "email_auth_challenges"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    email: Mapped[str] = mapped_column(String(254), index=True, nullable=False)
+    client_ip: Mapped[str | None] = mapped_column(String(45), index=True)
+    code_hash: Mapped[str] = mapped_column(String(128), nullable=False)
+    provider_email_id: Mapped[str | None] = mapped_column(String(80))
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True, nullable=False)
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
