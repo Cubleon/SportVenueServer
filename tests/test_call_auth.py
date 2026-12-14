@@ -13,10 +13,14 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.api import auth
-from app.core.security import decode_token, utcnow
+from app.core.security import decode_token, hash_club_password, utcnow
 from app.db.session import Base, get_session
+from app.db.init_db import upgrade_club_accounts
 from app.models import City, PhoneCallChallenge, RefreshToken, User
 from app.services.sms_ru import CallCheck, CallStatus, SmsRuError
+
+
+_PLAYER_PASSWORD_HASH = hash_club_password("test-password")
 
 
 @unittest.skipUnless(os.getenv("TEST_DATABASE_URL"), "Set TEST_DATABASE_URL to an isolated Postgres database")
@@ -39,9 +43,12 @@ class CallAuthTests(unittest.IsolatedAsyncioTestCase):
                         continue
                     await conn.execute(text(statement))
             await conn.run_sync(Base.metadata.create_all)
+            await upgrade_club_accounts(conn)
         self.sessions = async_sessionmaker(self.engine, expire_on_commit=False)
         async with self.sessions() as session:
             session.add(City(id="moscow", name="Москва", timezone="Europe/Moscow", center_lat=55.75, center_lng=37.62))
+            session.add(User(phone="+79000000000", email="call@example.test", login="call-player",
+                password_hash=_PLAYER_PASSWORD_HASH, name="Иван", last_name="Иванов", city_id="moscow"))
             await session.commit()
 
         async def session_dependency():
@@ -106,7 +113,7 @@ class CallAuthTests(unittest.IsolatedAsyncioTestCase):
             response = await self.check(challenge_id)
             self.assertEqual(response.json(), {"status": "pending", "tokens": None})
         async with self.sessions() as session:
-            self.assertEqual(await session.scalar(select(func.count()).select_from(User)), 0)
+            self.assertEqual(await session.scalar(select(func.count()).select_from(User)), 1)
             self.assertEqual(await session.scalar(select(func.count()).select_from(RefreshToken)), 0)
         self.status_provider.assert_awaited_with("provider-check-1")
 
@@ -130,8 +137,8 @@ class CallAuthTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_existing_account_is_reused(self):
         async with self.sessions() as session:
-            user = User(phone="+79000000000", name="Existing", city_id="moscow")
-            session.add(user)
+            user = await session.scalar(select(User).where(User.phone == "+79000000000"))
+            user.name = "Existing"
             await session.commit()
             user_id = str(user.id)
         challenge_id = (await self.start()).json()["challenge_id"]

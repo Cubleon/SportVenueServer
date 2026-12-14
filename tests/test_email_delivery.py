@@ -56,6 +56,22 @@ class EmailDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(context.check_hostname)
         self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
 
+    async def test_production_login_uses_dedicated_smtp_without_payment_credentials(self):
+        config = replace(email.settings, environment="production", login_smtp_host="smtp.example.test",
+                         login_smtp_username="login@example.test", login_smtp_password="dedicated-password")
+        with patch.object(email, "settings", config), patch.object(email.smtplib, "SMTP_SSL") as smtp_class:
+            smtp = smtp_class.return_value.__enter__.return_value
+            smtp.send_message.return_value = {}
+            await email.send_login_code("user@example.test", "012345", 5, self.challenge_id)
+            smtp_class.assert_called_once()
+            self.assertEqual(smtp_class.call_args.args, ("smtp.example.test", 465))
+            smtp.login.assert_called_once_with("login@example.test", "dedicated-password")
+        with patch.object(email, "settings", replace(config, login_smtp_host="")), \
+                patch.object(email.smtplib, "SMTP") as smtp_class:
+            with self.assertRaisesRegex(email.EmailDeliveryError, "not configured"):
+                await email.send_login_code("user@example.test", "012345", 5, self.challenge_id)
+            smtp_class.assert_not_called()
+
     async def test_missing_credentials_never_connect(self):
         for overrides in [{"smtp_password": ""}, {"smtp_password": "   "}, {"smtp_username": ""}]:
             with self.subTest(overrides=overrides), patch.object(email, "settings", replace(email.settings, **overrides)), patch.object(email.smtplib, "SMTP") as smtp:

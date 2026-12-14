@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
 import re
+import secrets
 from uuid import uuid4
 
 from jose import JWTError, jwt
@@ -90,3 +91,34 @@ def decode_token(token: str, expected_type: str) -> dict:
     if not payload.get("sub"):
         raise TokenError("missing token subject")
     return payload
+
+
+def normalize_club_login(value: str) -> str:
+    value = value.strip().lower()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{2,63}", value):
+        raise ValueError("login must have 3 to 64 letters, digits, dots, hyphens or underscores")
+    return value
+
+
+def hash_club_password(password: str) -> str:
+    if not 8 <= len(password) <= 1024:
+        raise ValueError("password must contain 8 to 1024 characters")
+    salt = secrets.token_bytes(16)
+    iterations = 600000
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
+    return f"pbkdf2_sha256${iterations}${salt.hex()}${digest.hex()}"
+
+
+def verify_club_password(password: str, encoded: str | None) -> bool:
+    try:
+        algorithm, iterations_text, salt_text, expected = (encoded or "").split("$")
+        iterations = int(iterations_text)
+        if algorithm != "pbkdf2_sha256" or not 100000 <= iterations <= 1000000:
+            return False
+        salt = bytes.fromhex(salt_text)
+        if len(salt) != 16 or len(expected) != 64:
+            return False
+        digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
+        return hmac.compare_digest(digest.hex(), expected)
+    except (ValueError, TypeError):
+        return False

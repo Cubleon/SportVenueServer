@@ -1,6 +1,12 @@
 from enum import Enum
 
 
+class AccountType(str, Enum):
+    player = "player"
+    club = "club"
+    moderator = "moderator"
+
+
 class Gender(str, Enum):
     male = "male"
     female = "female"
@@ -21,19 +27,37 @@ class SlotStatus(str, Enum):
 
 class BookingStatus(str, Enum):
     collecting_shares = "collecting_shares"
+    awaiting_confirmation = "awaiting_confirmation"
     confirmed = "confirmed"
     cancelled = "cancelled"
     expired = "expired"
 
 
+class ClubBookingStatus(str, Enum):
+    pending = "pending"
+    confirmed = "confirmed"
+    rejected = "rejected"
+
+
 class ShareStatus(str, Enum):
-    joined = "joined"
-    cancelled = "cancelled"
+    open = "open"
+    unpaid = "unpaid"
+    pending_confirmation = "pending_confirmation"
+    paid = "paid"
+    not_found = "not_found"
+    refund_due = "refund_due"
+    refunded = "refunded"
 
 
 class PaymentMode(str, Enum):
     full = "full"
     split = "split"
+
+
+class GamePayment(str, Enum):
+    shares = "shares"
+    organizer = "organizer"
+    free = "free"
 
 
 class GameType(str, Enum):
@@ -56,7 +80,22 @@ class GameStatus(str, Enum):
 
 
 class ParticipantStatus(str, Enum):
-    pending_approval = "pending_approval"
+    pending = "pending"
     joined = "joined"
     rejected = "rejected"
     cancelled = "cancelled"
+
+
+class SubmissionStatus(str, Enum):
+    pending = "pending"
+    approved = "approved"
+    rejected = "rejected"
+
+
+class SurfaceType(str, Enum):
+    asphalt = "asphalt"
+    rubber = "rubber"
+    artificial_grass = "artificial_grass"
+    grass = "grass"
+    sand = "sand"
+    other = "other"

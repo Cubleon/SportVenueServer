@@ -13,11 +13,14 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.api import auth, email_auth, users
-from app.core.security import decode_token, hash_secret, utcnow
+from app.core.security import decode_token, hash_club_password, hash_secret, utcnow
 from app.db import init_db
 from app.db.session import Base, get_session
 from app.models import City, EmailAuthChallenge, RefreshToken, User
 from app.services.email import EmailDeliveryError
+
+
+_PLAYER_PASSWORD_HASH = hash_club_password("test-password")
 
 
 @unittest.skipUnless(os.getenv("TEST_DATABASE_URL"), "Set TEST_DATABASE_URL to an isolated Postgres database")
@@ -38,9 +41,12 @@ class EmailAuthTests(unittest.IsolatedAsyncioTestCase):
                     statement = statement.strip()
                     if statement and statement != "COMMIT" and not statement.endswith("BEGIN"):
                         await conn.execute(text(statement))
+            await init_db.upgrade_club_accounts(conn)
         self.sessions = async_sessionmaker(self.engine, expire_on_commit=False)
         async with self.sessions() as session:
             session.add(City(id="moscow", name="Москва", center_lat=55.75, center_lng=37.62))
+            session.add(User(phone="+79000000001", email="sportvenue@gmail.com", login="email-player",
+                password_hash=_PLAYER_PASSWORD_HASH, name="Анна", last_name="Иванова", city_id="moscow"))
             await session.commit()
 
         async def session_dependency():
@@ -93,7 +99,7 @@ class EmailAuthTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(row.code_hash, hash_secret(f"email:{row.id}:001234"))
             self.assertEqual(row.provider_email_id, "provider-email-id")
             self.assertEqual(row.attempts, 0)
-            self.assertEqual(await session.scalar(select(func.count()).select_from(User)), 0)
+            self.assertEqual(await session.scalar(select(func.count()).select_from(User)), 1)
 
     async def test_consent_address_and_configuration_precede_delivery(self):
         self.assertEqual((await self.start(consent_accepted=False)).status_code, 400)
@@ -125,12 +131,12 @@ class EmailAuthTests(unittest.IsolatedAsyncioTestCase):
         async with self.sessions() as session:
             user = await session.get(User, uuid.UUID(claims["sub"]))
             self.assertEqual(user.email, "sportvenue@gmail.com")
-            self.assertIsNone(user.phone)
+            self.assertEqual(user.phone, "+79000000001")
             self.assertEqual(await session.scalar(select(func.count()).select_from(RefreshToken)), 1)
         me = await self.client.get("/api/v1/me", headers=headers)
         self.assertEqual(me.status_code, 200)
         self.assertEqual(me.json()["email"], "sportvenue@gmail.com")
-        self.assertIsNone(me.json()["phone"])
+        self.assertEqual(me.json()["phone"], "+79000000001")
         preferences = await self.client.patch("/api/v1/me", json={"preferred_sport_ids": []}, headers=headers)
         self.assertEqual(preferences.status_code, 200)
         refresh = await self.client.post("/api/v1/auth/refresh", json={"refresh_token": tokens["refresh_token"]})
@@ -138,8 +144,8 @@ class EmailAuthTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_existing_mailbox_account_is_reused(self):
         async with self.sessions() as session:
-            user = User(email="sportvenue@gmail.com", name="Existing", city_id="moscow")
-            session.add(user)
+            user = await session.scalar(select(User).where(User.email == "sportvenue@gmail.com"))
+            user.name = "Existing"
             await session.commit()
             user_id = str(user.id)
         challenge = (await self.start()).json()["challenge_id"]
@@ -184,6 +190,11 @@ class EmailAuthTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.verify(failed_id, code)).status_code, 400)
 
     async def test_ip_rate_limit_covers_different_mailboxes(self):
+        async with self.sessions() as session:
+            for i, email in enumerate([*[f"user{n}@gmail.com" for n in range(5)], "another@gmail.com"]):
+                session.add(User(login=f"mail-user-{i}", password_hash=_PLAYER_PASSWORD_HASH,
+                    phone=f"+7910000000{i}", email=email, name="Игрок", last_name="Тестовый"))
+            await session.commit()
         for i in range(5):
             self.assertEqual((await self.start(email=f"user{i}@gmail.com")).status_code, 201)
         self.assertEqual((await self.start(email="another@gmail.com")).status_code, 429)

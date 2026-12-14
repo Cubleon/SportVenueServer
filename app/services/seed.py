@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.domain.enums import PartnerStatus, SlotStatus
 from app.models import City, Club, Sport, TimeSlot, Venue
 
@@ -99,6 +100,10 @@ async def seed_database(session: AsyncSession) -> None:
                 )
             )
     await session.flush()
+
+    if not settings.demo_catalog_enabled:
+        await session.commit()
+        return
 
     for item in CLUBS:
         club = await session.get(Club, item["id"])

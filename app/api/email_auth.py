@@ -10,9 +10,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.security import create_access_token, create_refresh_token, hash_secret, normalize_email, utcnow
 from app.db.session import get_session
+from app.domain.enums import AccountType
 from app.models import EmailAuthChallenge, RefreshToken, User
 from app.schemas import EmailStartIn, EmailStartOut, EmailVerifyIn, TokenPair
 from app.services.email import EmailDeliveryError, send_login_code
+from app.services.player_accounts import registered_player
 
 router = APIRouter(prefix="/auth/email", tags=["auth"])
 
@@ -29,16 +31,20 @@ async def start_email_login(
     request: Request,
     session: AsyncSession = Depends(get_session),
 ) -> EmailStartOut:
+    if payload.account_type != AccountType.player:
+        raise HTTPException(status_code=403, detail="use issued club login and password")
     if not payload.consent_accepted:
         raise HTTPException(status_code=400, detail="personal data consent is required")
-    if not settings.smtp_username or not settings.smtp_password.strip():
-        raise HTTPException(status_code=503, detail="email delivery is not configured")
     email = normalize_email(payload.email)
     client_ip = request.client.host if request.client else None
     # Serialize each IP before its mailbox: limits hold across API workers.
     if client_ip:
         await _lock(session, f"ip:{client_ip}")
     await _lock(session, email)
+    await registered_player(session, User.email, email)
+    host, _, username, password = settings.login_smtp
+    if not host or not username or not password.strip():
+        raise HTTPException(status_code=503, detail="email delivery is not configured")
     now = utcnow()
     limits = [
         (EmailAuthChallenge.email == email, 60, 1),
@@ -66,7 +72,7 @@ async def start_email_login(
     minutes = min(10, max(1, settings.email_challenge_minutes))
     expires_at = now + timedelta(minutes=minutes)
     challenge = EmailAuthChallenge(
-        id=challenge_id, email=email, client_ip=client_ip,
+        id=challenge_id, email=email, client_ip=client_ip, account_type=payload.account_type,
         code_hash=hash_secret(f"email:{challenge_id}:{code}"),
         expires_at=expires_at, created_at=now,
     )
@@ -82,6 +88,7 @@ async def start_email_login(
     await session.execute(
         update(EmailAuthChallenge).where(
             EmailAuthChallenge.email == email,
+            EmailAuthChallenge.account_type == payload.account_type,
             EmailAuthChallenge.id != challenge_id,
             EmailAuthChallenge.consumed_at.is_(None),
         ).values(consumed_at=now)
@@ -111,6 +118,9 @@ async def verify_email_code(
     now = utcnow()
     if challenge is None or challenge.consumed_at is not None or not challenge.provider_email_id:
         raise HTTPException(status_code=400, detail="email challenge is invalid")
+    if challenge.account_type != AccountType.player:
+        raise HTTPException(status_code=403, detail="use issued club login and password")
+    user = await registered_player(session, User.email, email)
     if challenge.expires_at <= now:
         challenge.consumed_at = now
         await session.commit()
@@ -127,11 +137,6 @@ async def verify_email_code(
             detail="email code attempts exceeded" if exhausted else "email code is invalid",
         )
     challenge.consumed_at = now
-    user = await session.scalar(select(User).where(User.email == email))
-    if user is None:
-        user = User(email=email, city_id="moscow")
-        session.add(user)
-        await session.flush()
     access_token, expires_at = create_access_token(str(user.id))
     refresh_token, token_hash, refresh_expires_at = create_refresh_token(str(user.id))
     session.add(RefreshToken(user_id=user.id, token_hash=token_hash, expires_at=refresh_expires_at))

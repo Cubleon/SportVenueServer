@@ -4,6 +4,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.dialects.postgresql import insert
 
 from app.core.security import (
     TokenError,
@@ -16,8 +17,10 @@ from app.core.security import (
 )
 from app.db.session import get_session
 from app.core.config import settings
+from app.domain.enums import AccountType
 from app.models import PhoneCallChallenge, RefreshToken, User
 from app.schemas import (
+    DevAuthIn,
     PhoneCallStartIn,
     PhoneCallStartOut,
     PhoneCallStatusIn,
@@ -26,8 +29,62 @@ from app.schemas import (
     TokenPair,
 )
 from app.services.sms_ru import CallStatus, SmsRuError, get_call_status, request_call_check
+from app.services.player_accounts import registered_player
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+# A dedicated identity, never an existing account selected by phone or email.
+DEV_USER_ID = uuid.UUID("b0514411-bdb5-46dc-b5c6-0b93ef1e33d9")
+DEV_CLUB_USER_ID = uuid.UUID("d9f274b4-5c18-48c4-8997-720080efb9b0")
+DEV_PAYMENT_ADMIN_USER_ID = uuid.UUID("9eef7eb5-dcf1-4f2c-99fb-5dc36fa15551")
+
+
+@router.post("/dev/payment-admin", response_model=TokenPair)
+async def developer_payment_admin_login(session: AsyncSession = Depends(get_session)) -> TokenPair:
+    if not settings.allow_dev_auth:
+        raise HTTPException(status_code=404, detail="Not Found")
+    await session.execute(insert(User).values(id=DEV_PAYMENT_ADMIN_USER_ID,
+        account_type=AccountType.player, name="Администратор оплат (тест)", is_payment_admin=True)
+        .on_conflict_do_nothing(index_elements=[User.id]))
+    user = await session.get(User, DEV_PAYMENT_ADMIN_USER_ID)
+    if user.deleted_at is not None or not user.is_payment_admin:
+        raise HTTPException(403, "Тестовый администратор отключён")
+    access_token, expires_at = create_access_token(str(user.id))
+    refresh_token, token_hash, refresh_expires_at = create_refresh_token(str(user.id))
+    session.add(RefreshToken(user_id=user.id, token_hash=token_hash, expires_at=refresh_expires_at))
+    await session.commit()
+    return TokenPair(access_token=access_token, refresh_token=refresh_token, expires_at=expires_at)
+
+
+@router.post("/dev", response_model=TokenPair)
+async def developer_login(
+    session: AsyncSession = Depends(get_session), payload: DevAuthIn | None = None,
+) -> TokenPair:
+    if not settings.allow_dev_auth:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found")
+
+    account_type = payload.account_type if payload else AccountType.player
+    if account_type != AccountType.player:
+        raise HTTPException(status_code=403, detail="use issued club login and password")
+    user_id = DEV_USER_ID
+    deleted = await session.scalar(select(User.deleted_at).where(User.id == user_id))
+    if deleted is not None:
+        raise HTTPException(403, "Тестовый аккаунт удалён; используйте вход по почте")
+    # Concurrent clicks/workers reuse one account without overwriting its profile.
+    await session.execute(
+        insert(User)
+        .values(id=user_id, account_type=account_type, name="Разработчик")
+        .on_conflict_do_nothing(index_elements=[User.id])
+    )
+    access_token, expires_at = create_access_token(str(user_id))
+    refresh_token, token_hash, refresh_expires_at = create_refresh_token(str(user_id))
+    session.add(RefreshToken(
+        user_id=user_id,
+        token_hash=token_hash,
+        expires_at=refresh_expires_at,
+    ))
+    await session.commit()
+    return TokenPair(access_token=access_token, refresh_token=refresh_token, expires_at=expires_at)
 
 
 @router.post("/call/start", response_model=PhoneCallStartOut, status_code=status.HTTP_201_CREATED)
@@ -36,6 +93,8 @@ async def start_phone_call(
     request: Request,
     session: AsyncSession = Depends(get_session),
 ) -> PhoneCallStartOut:
+    if payload.account_type != AccountType.player:
+        raise HTTPException(status_code=403, detail="use issued club login and password")
     if not payload.consent_accepted:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="personal data consent is required")
     try:
@@ -47,6 +106,7 @@ async def start_phone_call(
     await session.execute(
         text("SELECT pg_advisory_xact_lock(hashtext(:phone))"), {"phone": phone}
     )
+    await registered_player(session, User.phone, phone)
     now = utcnow()
     recent = await session.scalar(
         select(PhoneCallChallenge.id).where(
@@ -75,6 +135,7 @@ async def start_phone_call(
         .where(
             PhoneCallChallenge.phone == phone,
             PhoneCallChallenge.consumed_at.is_(None),
+            PhoneCallChallenge.account_type == payload.account_type,
         )
         .values(consumed_at=now)
     )
@@ -82,6 +143,7 @@ async def start_phone_call(
         PhoneCallChallenge(
             id=challenge_id,
             phone=phone,
+            account_type=payload.account_type,
             provider_check_id=check.check_id,
             expires_at=expires_at,
             created_at=now,
@@ -101,6 +163,11 @@ async def check_phone_call(
     payload: PhoneCallStatusIn,
     session: AsyncSession = Depends(get_session),
 ) -> PhoneCallStatusOut:
+    phone = await session.scalar(select(PhoneCallChallenge.phone).where(
+        PhoneCallChallenge.id == payload.challenge_id,
+    ))
+    if phone is not None:
+        await session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:phone))"), {"phone": phone})
     challenge = await session.scalar(
         select(PhoneCallChallenge)
         .where(PhoneCallChallenge.id == payload.challenge_id)
@@ -109,11 +176,13 @@ async def check_phone_call(
     now = utcnow()
     if challenge is None or challenge.consumed_at is not None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="challenge is invalid")
+    if challenge.account_type != AccountType.player:
+        raise HTTPException(status_code=403, detail="use issued club login and password")
+    user = await registered_player(session, User.phone, challenge.phone)
     if challenge.expires_at <= now:
         challenge.consumed_at = now
         await session.commit()
         return PhoneCallStatusOut(status=CallStatus.expired)
-
     try:
         call_status = await get_call_status(challenge.provider_check_id)
     except SmsRuError as exc:
@@ -128,12 +197,6 @@ async def check_phone_call(
         return PhoneCallStatusOut(status=CallStatus.pending)
 
     challenge.consumed_at = now
-    user = await session.scalar(select(User).where(User.phone == challenge.phone))
-    if user is None:
-        user = User(phone=challenge.phone, city_id="moscow")
-        session.add(user)
-        await session.flush()
-
     access_token, expires_at = create_access_token(str(user.id))
     refresh_token, token_hash, refresh_expires_at = create_refresh_token(str(user.id))
     session.add(
@@ -169,6 +232,9 @@ async def refresh_tokens(payload: RefreshTokenIn, session: AsyncSession = Depend
     now = utcnow()
     if token_row is None or token_row.expires_at <= now:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="refresh token expired")
+    user = await session.get(User, token_row.user_id)
+    if user is None or user.deleted_at is not None or str(token_row.user_id) != decoded["sub"]:
+        raise HTTPException(status_code=401, detail="invalid refresh token")
 
     token_row.revoked_at = now
     access_token, expires_at = create_access_token(decoded["sub"])

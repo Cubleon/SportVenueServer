@@ -12,7 +12,7 @@ def new_invite_token(prefix: str) -> str:
     return f"{prefix}_{uuid4().hex}"
 
 
-async def load_booking(session: AsyncSession, booking_id) -> Booking | None:
+async def load_booking(session: AsyncSession, booking_id, *, populate_existing=False) -> Booking | None:
     return await session.scalar(
         select(Booking)
         .options(
@@ -20,12 +20,14 @@ async def load_booking(session: AsyncSession, booking_id) -> Booking | None:
             selectinload(Booking.venue).selectinload(Venue.sports),
             selectinload(Booking.time_slot),
             selectinload(Booking.shares).selectinload(BookingShare.user),
+            selectinload(Booking.game).selectinload(Game.participants).selectinload(GameParticipant.user),
         )
         .where(Booking.id == booking_id)
+        .execution_options(populate_existing=populate_existing)
     )
 
 
-async def load_game(session: AsyncSession, game_id) -> Game | None:
+async def load_game(session: AsyncSession, game_id, *, populate_existing=False) -> Game | None:
     return await session.scalar(
         select(Game)
         .options(
@@ -38,6 +40,7 @@ async def load_game(session: AsyncSession, game_id) -> Game | None:
             selectinload(Game.sport),
         )
         .where(Game.id == game_id)
+        .execution_options(populate_existing=populate_existing)
     )
 
 
@@ -50,14 +53,6 @@ def active_game_participants(game: Game) -> list[GameParticipant]:
 
 
 def refresh_game_status(game: Game) -> None:
-    joined_count = len(
-        [
-            participant
-            for participant in game.participants
-            if participant.status == ParticipantStatus.joined
-        ]
-    )
-    if joined_count >= game.capacity:
+    # Participant count never proves that a bank transfer has arrived.
+    if game.booking.status == BookingStatus.confirmed:
         game.status = GameStatus.confirmed
-        game.booking.status = BookingStatus.confirmed
-        game.booking.expires_at = None

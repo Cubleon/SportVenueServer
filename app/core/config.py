@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from datetime import date
 import os
 
 
@@ -16,6 +17,10 @@ def _int_env(name: str, default: int) -> int:
     return int(raw)
 
 
+def _dates_env(name: str) -> frozenset[date]:
+    return frozenset(date.fromisoformat(day.strip()) for day in os.getenv(name, "").split(",") if day.strip())
+
+
 @dataclass(frozen=True)
 class Settings:
     app_name: str = os.getenv("APP_NAME", "SportVenue API")
@@ -28,6 +33,7 @@ class Settings:
     sql_echo: bool = _bool_env("SQL_ECHO", False)
     auto_create_tables: bool = _bool_env("AUTO_CREATE_TABLES", True)
     auto_seed: bool = _bool_env("AUTO_SEED", True)
+    demo_catalog_enabled: bool = _bool_env("DEMO_CATALOG_ENABLED", True)
 
     cors_origins: str = os.getenv("CORS_ORIGINS", "*")
 
@@ -35,6 +41,9 @@ class Settings:
     jwt_algorithm: str = os.getenv("JWT_ALGORITHM", "HS256")
     access_token_minutes: int = _int_env("ACCESS_TOKEN_MINUTES", 15)
     refresh_token_days: int = _int_env("REFRESH_TOKEN_DAYS", 30)
+    dev_auth_enabled: bool = _bool_env("DEV_AUTH_ENABLED", True)
+    local_test_moderator_enabled: bool = _bool_env("LOCAL_TEST_MODERATOR_ENABLED", True)
+    local_test_club_enabled: bool = _bool_env("LOCAL_TEST_CLUB_ENABLED", True)
 
     sms_ru_api_id: str = os.getenv("SMS_RU_API_ID", "")
     sms_ru_base_url: str = os.getenv("SMS_RU_BASE_URL", "https://sms.ru")
@@ -45,15 +54,56 @@ class Settings:
     smtp_username: str = os.getenv("SMTP_USERNAME", "")
     smtp_password: str = os.getenv("SMTP_PASSWORD", "")
     smtp_from_name: str = os.getenv("SMTP_FROM_NAME", "SportVenue")
+    login_smtp_host: str = os.getenv("LOGIN_SMTP_HOST", "")
+    login_smtp_port: int = _int_env("LOGIN_SMTP_PORT", 465)
+    login_smtp_username: str = os.getenv("LOGIN_SMTP_USERNAME", "")
+    login_smtp_password: str = os.getenv("LOGIN_SMTP_PASSWORD", "")
+    terms_version: str = os.getenv("TERMS_VERSION", "2026-11-18")
+    consent_version: str = os.getenv("CONSENT_VERSION", "2026-11-18")
     email_challenge_minutes: int = _int_env("EMAIL_CHALLENGE_MINUTES", 5)
     email_challenge_max_attempts: int = _int_env("EMAIL_CHALLENGE_MAX_ATTEMPTS", 5)
 
     slot_lock_minutes: int = _int_env("SLOT_LOCK_MINUTES", 5)
     split_collection_hours: int = _int_env("SPLIT_COLLECTION_HOURS", 24)
+    payment_worker_enabled: bool = _bool_env("PAYMENT_WORKER_ENABLED", True)
+    club_non_working_dates: frozenset[date] = _dates_env("CLUB_NON_WORKING_DATES")
+    club_working_dates: frozenset[date] = _dates_env("CLUB_WORKING_DATES")
+    payment_admin_email: str = os.getenv("PAYMENT_ADMIN_EMAIL", "")
+    payment_sbp_link: str = os.getenv("PAYMENT_SBP_LINK", "")
+    payment_qr_payload: str = os.getenv("PAYMENT_QR_PAYLOAD", "")
+    payment_recipient_name: str = os.getenv("PAYMENT_RECIPIENT_NAME", "")
+    payment_bank_name: str = os.getenv("PAYMENT_BANK_NAME", "")
+    public_app_url: str = os.getenv("PUBLIC_APP_URL", "")
 
     @property
     def is_production(self) -> bool:
         return self.environment.lower() in {"prod", "production"}
+
+    @property
+    def login_smtp(self) -> tuple[str, int, str, str]:
+        if self.login_smtp_host:
+            return self.login_smtp_host, self.login_smtp_port, self.login_smtp_username, self.login_smtp_password
+        if self.environment.strip().lower() in {"local", "development", "dev"}:
+            return self.smtp_host, self.smtp_port, self.smtp_username, self.smtp_password
+        return "", self.login_smtp_port, "", ""
+
+    @property
+    def allow_dev_auth(self) -> bool:
+        return self.dev_auth_enabled and self.environment.strip().lower() in {
+            "local", "development", "dev",
+        }
+
+    @property
+    def allow_local_test_club(self) -> bool:
+        return self.local_test_club_enabled and self.environment.strip().lower() in {
+            "local", "development", "dev",
+        }
+
+    @property
+    def allow_local_test_moderator(self) -> bool:
+        return self.local_test_moderator_enabled and self.environment.strip().lower() in {
+            "local", "development", "dev",
+        }
 
     @property
     def cors_origin_list(self) -> list[str]:
