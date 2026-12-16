@@ -68,10 +68,14 @@ class CallAuthTests(unittest.IsolatedAsyncioTestCase):
             check_id="provider-check-1", call_phone="+78005008275", call_phone_pretty="+7 (800) 500-8275",
         ))
         self.status_patch = patch.object(auth, "get_call_status", return_value=CallStatus.pending)
+        # The mocked provider stands for a configured one: starts check the key first.
+        self.config_patch = patch.object(auth, "settings", replace(auth.settings, sms_ru_api_id="test-key"))
         self.start_provider = self.start_patch.start()
         self.status_provider = self.status_patch.start()
+        self.config_patch.start()
 
     async def asyncTearDown(self):
+        self.config_patch.stop()
         self.start_patch.stop()
         self.status_patch.stop()
         await self.client.aclose()

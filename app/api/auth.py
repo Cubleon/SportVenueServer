@@ -103,6 +103,11 @@ async def start_phone_call(
         phone = normalize_phone(payload.phone)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    # Without an SMS.RU key no call can ever start (sms_ru._request refuses):
+    # answer as it does, before any lock or account lookup, so an unconfigured
+    # install does not reveal registered phones.
+    if not settings.sms_ru_api_id:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="SMS.RU API key is not configured")
 
     # Serialize starts for one phone across API workers, including provider I/O.
     await session.execute(

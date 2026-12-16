@@ -16,13 +16,16 @@ For local development set `ENVIRONMENT=local` in `.env`. Set
 docker compose up --build
 ```
 
-API docs: `http://localhost:8000/docs`
+API docs: `http://localhost:8000/docs` (served for `ENVIRONMENT=local`, `development`
+or `dev`; set `API_DOCS_ENABLED=true` to serve them in other environments)
 
 Health check: `GET http://localhost:8000/api/v1/health`
 
 The API defaults to `ENVIRONMENT=production` with developer sign-in and
-local test accounts disabled. Production startup requires a custom random
-`JWT_SECRET` and rejects wildcards in `CORS_ORIGINS`. Set that variable to a
+local test accounts disabled. Startup in every environment except `local`,
+`development` and `dev` (staging, empty and unknown names included) requires a
+custom random `JWT_SECRET`, and production startup also rejects wildcards in
+`CORS_ORIGINS`. Set that variable to a
 comma-separated list of allowed web origins. An empty value disables
 cross-origin browser requests. Compose makes PostgreSQL available to the API
 inside the Compose network. Use `docker compose exec db psql -U sportvenue` for
@@ -284,7 +287,9 @@ Its `club_name` starts empty so first sign-in opens club-name setup. Startup
 never resets an existing password, club name, or other account data. Set
 `LOCAL_TEST_CLUB_ENABLED=false` to skip this account. The seed is never enabled
 in production, staging, or unknown environments, even if the flag is true;
-use the administrator command to issue accounts there.
+use the administrator command to issue accounts there. A seeded account is
+never removed, so startup outside `local`, `development` and `dev` refuses to
+run while the database still holds the seeded `club` or `moderator` account.
 
 A club account can manage its own catalogue through these endpoints:
 
@@ -624,7 +629,8 @@ other participants receive full refunds and only the organizer's share can
 be reduced. The club has until the same Moscow time on the next working day
 to report costs. The default calendar is Monday to Friday. Set
 `CLUB_NON_WORKING_DATES` and `CLUB_WORKING_DATES` to comma-separated ISO
-dates for holidays and working weekends. If there is no report by then, the worker sets the full
+dates for holidays and working weekends; a date in both lists is rejected at
+startup. If there is no report by then, the worker sets the full
 refund amount. The payments administrator records the transfer based on
 `refund_amount`.
 

@@ -28,8 +28,10 @@ class RegistrationTests(ClubAccountFixture):
             patch.object(email_auth, "settings", replace(
                 email_auth.settings, environment="local", login_smtp_host="",
                 smtp_username="sender@example.test", smtp_password="test-password")),
+            # The mocked provider stands for a configured one: starts check the key first.
+            patch.object(auth, "settings", replace(auth.settings, sms_ru_api_id="test-key")),
         ]
-        self.call, self.call_status, self.mail, _ = [item.start() for item in self.patches]
+        self.call, self.call_status, self.mail, _, _ = [item.start() for item in self.patches]
         self.payload = dict(login=" New.Player ", password="new-password", phone="8 (999) 123-45-67",
             email="Player.Name+sport@gmail.com", name="  Анна  ", last_name="  Иванова  ",
             middle_name=" Сергеевна ", consent_accepted=True, terms_accepted=True)
