@@ -14,7 +14,8 @@ from app.domain.enums import AccountType
 from app.models import EmailAuthChallenge, RefreshToken, User
 from app.schemas import EmailStartIn, EmailStartOut, EmailVerifyIn, TokenPair
 from app.services.email import EmailDeliveryError, send_login_code
-from app.services.player_accounts import registered_player
+from app.core.dependencies import get_optional_current_user
+from app.services.player_accounts import mark_verified, registered_player
 
 router = APIRouter(prefix="/auth/email", tags=["auth"])
 
@@ -30,6 +31,7 @@ async def start_email_login(
     payload: EmailStartIn,
     request: Request,
     session: AsyncSession = Depends(get_session),
+    current_user: User | None = Depends(get_optional_current_user),
 ) -> EmailStartOut:
     if payload.account_type != AccountType.player:
         raise HTTPException(status_code=403, detail="use issued club login and password")
@@ -41,7 +43,10 @@ async def start_email_login(
     if client_ip:
         await _lock(session, f"ip:{client_ip}")
     await _lock(session, email)
-    await registered_player(session, User.email, email)
+    # A signed-in owner may request a code to verify their own unverified address.
+    owner_id = current_user.id if current_user else None
+    player = await registered_player(session, User.email, email, owner_id=owner_id)
+    verifying = player.email_verified_at is None
     host, _, username, password = settings.login_smtp
     if not host or not username or not password.strip():
         raise HTTPException(status_code=503, detail="email delivery is not configured")
@@ -73,6 +78,7 @@ async def start_email_login(
     expires_at = now + timedelta(minutes=minutes)
     challenge = EmailAuthChallenge(
         id=challenge_id, email=email, client_ip=client_ip, account_type=payload.account_type,
+        owner_user_id=player.id if verifying else None,
         code_hash=hash_secret(f"email:{challenge_id}:{code}"),
         expires_at=expires_at, created_at=now,
     )
@@ -120,7 +126,7 @@ async def verify_email_code(
         raise HTTPException(status_code=400, detail="email challenge is invalid")
     if challenge.account_type != AccountType.player:
         raise HTTPException(status_code=403, detail="use issued club login and password")
-    user = await registered_player(session, User.email, email)
+    user = await registered_player(session, User.email, email, owner_id=challenge.owner_user_id)
     if challenge.expires_at <= now:
         challenge.consumed_at = now
         await session.commit()
@@ -137,6 +143,7 @@ async def verify_email_code(
             detail="email code attempts exceeded" if exhausted else "email code is invalid",
         )
     challenge.consumed_at = now
+    mark_verified(user, User.email, now)
     access_token, expires_at = create_access_token(str(user.id))
     refresh_token, token_hash, refresh_expires_at = create_refresh_token(str(user.id))
     session.add(RefreshToken(user_id=user.id, token_hash=token_hash, expires_at=refresh_expires_at))

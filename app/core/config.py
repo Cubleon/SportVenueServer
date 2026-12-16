@@ -37,7 +37,12 @@ class Settings:
     sql_echo: bool = _bool_env("SQL_ECHO", False)
     auto_create_tables: bool = _bool_env("AUTO_CREATE_TABLES", True)
     auto_seed: bool = _bool_env("AUTO_SEED", True)
-    demo_catalog_enabled: bool = _bool_env("DEMO_CATALOG_ENABLED", True)
+    # Demo venues are not real clubs and auto-confirm bookings, so production
+    # never loads them unless DEMO_CATALOG_ENABLED=true is set on purpose.
+    demo_catalog_enabled: bool = _bool_env(
+        "DEMO_CATALOG_ENABLED",
+        os.getenv("ENVIRONMENT", "production").strip().lower() in {"local", "development", "dev"},
+    )
 
     cors_origins: str = os.getenv("CORS_ORIGINS", "")
 

@@ -72,22 +72,80 @@ class RegistrationTests(ClubAccountFixture):
             self.assertTrue(verify_club_password(self.payload["password"], user.password_hash))
         password = await self.client.post("auth/login", json={"login": "NEW.PLAYER", "password": "new-password"})
         self.assertEqual(self.subject(password), user_id)
-        started = await self.client.post("auth/call/start", json={
-            "phone": "+79991234567", "consent_accepted": True})
+        self.assertEqual([profile["phone_verified"], profile["email_verified"]], [False, False])
+        # Registered contacts are unproven: codes and calls need the owner first.
+        owner = {"Authorization": "Bearer " + password.json()["access_token"]}
+        call_body = {"phone": "+79991234567", "consent_accepted": True}
+        self.assertEqual((await self.client.post("auth/call/start", json=call_body)).status_code, 403)
+        started = await self.client.post("auth/call/start", json=call_body, headers=owner)
         self.assertEqual(started.status_code, 201, started.text)
         called = await self.client.post("auth/call/status", json={"challenge_id": started.json()["challenge_id"]})
         self.assertEqual(decode_token(called.json()["tokens"]["access_token"], "access")["sub"], user_id)
-        started = await self.client.post("auth/email/start", json={
-            "email": "Player.Name+login@googlemail.com", "consent_accepted": True})
+        mail_body = {"email": "Player.Name+login@googlemail.com", "consent_accepted": True}
+        self.assertEqual((await self.client.post("auth/email/start", json=mail_body)).status_code, 403)
+        self.mail.assert_not_awaited()
+        started = await self.client.post("auth/email/start", json=mail_body, headers=owner)
         self.assertEqual(started.status_code, 201, started.text)
         emailed = await self.client.post("auth/email/verify", json={
             "challenge_id": started.json()["challenge_id"], "code": self.mail.call_args.args[1]})
         self.assertEqual(self.subject(emailed), user_id)
+        verified = (await self.client.get("me", headers=owner)).json()
+        self.assertEqual([verified["phone_verified"], verified["email_verified"]], [True, True])
+        # Once verified, the contacts sign in without a password.
+        async with self.sessions() as session:
+            await session.execute(text("UPDATE phone_call_challenges SET created_at = created_at - interval '2 minutes'"))
+            await session.execute(text("UPDATE email_auth_challenges SET created_at = created_at - interval '2 minutes'"))
+            await session.commit()
+        again = await self.client.post("auth/call/start", json=call_body)
+        self.assertEqual(again.status_code, 201, again.text)
+        again = await self.client.post("auth/email/start", json=mail_body)
+        self.assertEqual(again.status_code, 201, again.text)
         for tokens in [registered.json(), password.json(), called.json()["tokens"], emailed.json()]:
             refreshed = await self.client.post("auth/refresh", json={"refresh_token": tokens["refresh_token"]})
             self.assertEqual(self.subject(refreshed), user_id)
         async with self.sessions() as session:
             self.assertEqual(await session.scalar(select(func.count()).select_from(User).where(User.login.is_not(None))), 1)
+
+    async def test_someone_elses_contacts_never_open_the_squatters_account(self):
+        squatter = await self.register(login="squatter", password="squatter-password")
+        squatter_id = self.subject(squatter)
+        squatter_auth = {"Authorization": "Bearer " + squatter.json()["access_token"]}
+        mail_body = {"email": "playername@gmail.com", "consent_accepted": True}
+        # The owner of the mailbox cannot be signed in to the squatter's account.
+        self.assertEqual((await self.client.post("auth/email/start", json=mail_body)).status_code, 403)
+        self.assertEqual((await self.client.post("auth/call/start", json={
+            "phone": "+79991234567", "consent_accepted": True})).status_code, 403)
+        self.mail.assert_not_awaited()
+        self.call.assert_not_awaited()
+        # The squatter may ask to verify, but the code goes to the real mailbox.
+        pending = await self.client.post("auth/email/start", json=mail_body, headers=squatter_auth)
+        self.assertEqual(pending.status_code, 201, pending.text)
+        code = self.mail.call_args.args[1]
+        # The real owner registers with the same contacts and takes them over.
+        owner = await self.register(login="real.owner", password="owner-password")
+        self.assertEqual(owner.status_code, 201, owner.text)
+        owner_id = self.subject(owner)
+        self.assertNotEqual(owner_id, squatter_id)
+        async with self.sessions() as session:
+            old = await session.get(User, uuid.UUID(squatter_id))
+            self.assertEqual([old.phone, old.email], [None, None])
+        # The squatter's earlier challenge does not open the owner's account.
+        hijack = await self.client.post("auth/email/verify", json={
+            "challenge_id": pending.json()["challenge_id"], "code": code})
+        self.assertEqual(hijack.status_code, 403, hijack.text)
+        owner_auth = {"Authorization": "Bearer " + owner.json()["access_token"]}
+        async with self.sessions() as session:
+            await session.execute(text("UPDATE email_auth_challenges SET created_at = created_at - interval '2 minutes'"))
+            await session.commit()
+        started = await self.client.post("auth/email/start", json=mail_body, headers=owner_auth)
+        self.assertEqual(started.status_code, 201, started.text)
+        confirmed = await self.client.post("auth/email/verify", json={
+            "challenge_id": started.json()["challenge_id"], "code": self.mail.call_args.args[1]})
+        self.assertEqual(self.subject(confirmed), owner_id)
+        # A verified address can no longer be registered by anyone else.
+        retry = await self.register(login="squatter2", password="squatter-password")
+        self.assertEqual(retry.status_code, 409, retry.text)
+        self.assertEqual(retry.json()["detail"], "email already registered")
 
     async def test_phone_and_email_require_registration_without_contacting_providers(self):
         for path, contact in [("call", {"phone": "+79991234567"}), ("email", {"email": "unregistered@example.test"})]:
@@ -118,6 +176,10 @@ class RegistrationTests(ClubAccountFixture):
 
     async def test_normalized_contacts_and_login_are_unique_without_merging_accounts(self):
         original = await self.register()
+        # Only verified contacts block a newcomer (unverified ones are released).
+        async with self.sessions() as session:
+            await session.execute(text("UPDATE users SET phone_verified_at = now(), email_verified_at = now()"))
+            await session.commit()
         for overrides, field in [
             ({"login": "NEW.PLAYER", "phone": "+79990000001", "email": "other@example.test"}, "login"),
             ({"login": "second", "phone": "+79991234567", "email": "other@example.test"}, "phone"),

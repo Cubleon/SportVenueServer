@@ -40,13 +40,25 @@ and the versions configured in `TERMS_VERSION` and `CONSENT_VERSION`. Login is
 case-insensitive and uses 3–64 Latin letters, digits, dots, underscores or
 hyphens. Passwords contain 8–1024 characters and are stored as salted hashes.
 Phones normalize to Russian `+7` numbers and email uses the existing canonicalization.
-Phone, email and login are unique; conflicts return 409 without merging accounts.
+Login is unique. A phone or email that another player has verified returns 409
+without merging accounts. Registration does not prove ownership of the phone or
+email, so a contact that is registered but not yet verified is released to the
+newcomer (it is cleared from the older account), and both must verify it.
 Reserved/issued role logins and extra privilege fields are rejected. Registration
 attempts are limited per IP to five per minute and thirty per hour (429).
 
 `POST /api/v1/auth/login` accepts `login` and `password`. Phone call and email
 code sign-in require an active, explicitly registered player, both when starting
-and confirming a challenge. Unknown contacts return 404 `registration required`
+and confirming a challenge, whose phone or email is **verified**. Otherwise anyone
+could register with another person's email and later receive that person's code
+sign-in into an account whose password they hold. An unverified contact returns
+403 `contact is not verified`. To verify it, the player signs in with the
+password and calls `POST /auth/email/start` (or `/auth/call/start`) with their
+`Authorization: Bearer` access token; completing that challenge with
+`/auth/email/verify` (or `/auth/call/status`) marks the contact verified and
+returns tokens as usual. `GET /me` shows `email_verified` and `phone_verified`.
+Apply `migrations/011_contact_verification.sql` after 001–010 if
+`AUTO_CREATE_TABLES=false`; contacts registered before it start unverified. Unknown contacts return 404 `registration required`
 without calling the providers or creating users. All three methods issue tokens
 for the same user ID; `GET /me` includes `login` and the registration identity,
 never the password/hash. Account deletion clears both credentials and contacts.
@@ -364,6 +376,14 @@ flutter run \
 
 ## Notes
 
+- Rate limits are counted per client IP. Behind a reverse proxy, set
+  `FORWARDED_ALLOW_IPS` to the proxy's address so Uvicorn reads the client IP
+  from `X-Forwarded-For`; otherwise every client shares the proxy's IP and, for
+  example, only five sign-in emails per minute leave for the whole service.
+  Never use `*` while the API port is reachable without the proxy.
+- `DEMO_CATALOG_ENABLED` defaults to true only for `ENVIRONMENT=local/dev`.
+  Demo venues belong to no club and auto-confirm bookings, so keep them out of
+  production.
 - The service uses Postgres through async SQLAlchemy.
 - Phone login uses SMS.ru call checks. Set `SMS_RU_API_ID` only in `.env` or the
   deployment secret store. No webhook configuration is needed for this polling

@@ -106,6 +106,8 @@ class UserRead(APIModel):
     show_public_profile: bool = False
     phone: str | None = None
     email: str | None = None
+    phone_verified: bool = False
+    email_verified: bool = False
     login: str | None = None
     club_name: str | None = None
     name: str | None = None

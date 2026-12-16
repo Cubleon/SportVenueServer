@@ -29,7 +29,8 @@ from app.schemas import (
     TokenPair,
 )
 from app.services.sms_ru import CallStatus, SmsRuError, get_call_status, request_call_check
-from app.services.player_accounts import registered_player
+from app.core.dependencies import get_optional_current_user
+from app.services.player_accounts import mark_verified, registered_player
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -92,6 +93,7 @@ async def start_phone_call(
     payload: PhoneCallStartIn,
     request: Request,
     session: AsyncSession = Depends(get_session),
+    current_user: User | None = Depends(get_optional_current_user),
 ) -> PhoneCallStartOut:
     if payload.account_type != AccountType.player:
         raise HTTPException(status_code=403, detail="use issued club login and password")
@@ -106,7 +108,10 @@ async def start_phone_call(
     await session.execute(
         text("SELECT pg_advisory_xact_lock(hashtext(:phone))"), {"phone": phone}
     )
-    await registered_player(session, User.phone, phone)
+    # A signed-in owner may start a call to verify their own unverified phone.
+    player = await registered_player(session, User.phone, phone,
+                                     owner_id=current_user.id if current_user else None)
+    verifying = player.phone_verified_at is None
     now = utcnow()
     recent = await session.scalar(
         select(PhoneCallChallenge.id).where(
@@ -145,6 +150,7 @@ async def start_phone_call(
             phone=phone,
             account_type=payload.account_type,
             provider_check_id=check.check_id,
+            owner_user_id=player.id if verifying else None,
             expires_at=expires_at,
             created_at=now,
         )
@@ -178,7 +184,7 @@ async def check_phone_call(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="challenge is invalid")
     if challenge.account_type != AccountType.player:
         raise HTTPException(status_code=403, detail="use issued club login and password")
-    user = await registered_player(session, User.phone, challenge.phone)
+    user = await registered_player(session, User.phone, challenge.phone, owner_id=challenge.owner_user_id)
     if challenge.expires_at <= now:
         challenge.consumed_at = now
         await session.commit()
@@ -197,6 +203,7 @@ async def check_phone_call(
         return PhoneCallStatusOut(status=CallStatus.pending)
 
     challenge.consumed_at = now
+    mark_verified(user, User.phone, now)
     access_token, expires_at = create_access_token(str(user.id))
     refresh_token, token_hash, refresh_expires_at = create_refresh_token(str(user.id))
     session.add(

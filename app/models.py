@@ -133,6 +133,10 @@ class User(Base):
     )
     phone: Mapped[str | None] = mapped_column(String(20), index=True)
     email: Mapped[str | None] = mapped_column(String(254), index=True)
+    # Set once the owner proved control of the contact by a code or a call.
+    # Code and call sign-in only accept a verified contact (see player_accounts).
+    phone_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     login: Mapped[str | None] = mapped_column(String(64), unique=True, index=True)
     password_hash: Mapped[str | None] = mapped_column(String(256))
     club_login: Mapped[str | None] = mapped_column(String(64), unique=True, index=True)
@@ -215,6 +219,8 @@ class PhoneCallChallenge(Base):
         enum_type(AccountType), default=AccountType.player, server_default="player", nullable=False,
     )
     provider_check_id: Mapped[str] = mapped_column(String(80), nullable=False)
+    # The signed-in account that asked to verify this phone; NULL for sign-in.
+    owner_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -229,6 +235,8 @@ class EmailAuthChallenge(Base):
         enum_type(AccountType), default=AccountType.player, server_default="player", nullable=False,
     )
     client_ip: Mapped[str | None] = mapped_column(String(45), index=True)
+    # The signed-in account that asked to verify this address; NULL for sign-in.
+    owner_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     code_hash: Mapped[str] = mapped_column(String(128), nullable=False)
     provider_email_id: Mapped[str | None] = mapped_column(String(80))
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

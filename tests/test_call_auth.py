@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.api import auth
 from app.core.security import decode_token, hash_club_password, utcnow
 from app.db.session import Base, get_session
-from app.db.init_db import upgrade_club_accounts
+from app.db.init_db import upgrade_club_accounts, upgrade_contact_verification
 from app.models import City, PhoneCallChallenge, RefreshToken, User
 from app.services.sms_ru import CallCheck, CallStatus, SmsRuError
 
@@ -44,11 +44,13 @@ class CallAuthTests(unittest.IsolatedAsyncioTestCase):
                     await conn.execute(text(statement))
             await conn.run_sync(Base.metadata.create_all)
             await upgrade_club_accounts(conn)
+            await upgrade_contact_verification(conn)
         self.sessions = async_sessionmaker(self.engine, expire_on_commit=False)
         async with self.sessions() as session:
             session.add(City(id="moscow", name="Москва", timezone="Europe/Moscow", center_lat=55.75, center_lng=37.62))
             session.add(User(phone="+79000000000", email="call@example.test", login="call-player",
-                password_hash=_PLAYER_PASSWORD_HASH, name="Иван", last_name="Иванов", city_id="moscow"))
+                password_hash=_PLAYER_PASSWORD_HASH, name="Иван", last_name="Иванов", city_id="moscow",
+                phone_verified_at=utcnow(), email_verified_at=utcnow()))
             await session.commit()
 
         async def session_dependency():
