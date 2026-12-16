@@ -43,6 +43,13 @@ class Settings:
         "DEMO_CATALOG_ENABLED",
         os.getenv("ENVIRONMENT", "production").strip().lower() in {"local", "development", "dev"},
     )
+    # The interactive docs and the OpenAPI schema list every route, including
+    # developer and payment-administrator ones. Clients do not need them, so
+    # only local development serves them unless API_DOCS_ENABLED=true is set.
+    api_docs_enabled: bool = _bool_env(
+        "API_DOCS_ENABLED",
+        os.getenv("ENVIRONMENT", "production").strip().lower() in {"local", "development", "dev"},
+    )
 
     cors_origins: str = os.getenv("CORS_ORIGINS", "")
 
@@ -89,10 +96,16 @@ class Settings:
         return self.environment.strip().lower() in {"prod", "production"}
 
     def validate_startup(self) -> None:
+        # Only the named development environments may keep a built-in secret:
+        # staging, empty and unknown names are checked like production, as the
+        # developer sign-in and local test account gates already treat them.
+        if (self.environment.strip().lower() not in {"local", "development", "dev"}
+                and self.jwt_secret.strip() in {"", DEFAULT_JWT_SECRET, EXAMPLE_JWT_SECRET}):
+            raise RuntimeError(
+                "Every ENVIRONMENT except local, development and dev requires a custom JWT_SECRET"
+            )
         if not self.is_production:
             return
-        if self.jwt_secret.strip() in {"", DEFAULT_JWT_SECRET, EXAMPLE_JWT_SECRET}:
-            raise RuntimeError("Production requires a custom JWT_SECRET")
         if "*" in self.cors_origin_list:
             raise RuntimeError("Production CORS_ORIGINS cannot contain '*'")
 
@@ -127,6 +140,16 @@ class Settings:
         if self.cors_origins.strip() == "*":
             return ["*"]
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    def __post_init__(self) -> None:
+        # A date cannot be both a holiday and a working day: the refund expense
+        # deadline would otherwise silently treat it as non-working.
+        both = self.club_non_working_dates & self.club_working_dates
+        if both:
+            raise ValueError(
+                "CLUB_NON_WORKING_DATES and CLUB_WORKING_DATES both list "
+                + ", ".join(sorted(day.isoformat() for day in both))
+            )
 
 
 settings = Settings()

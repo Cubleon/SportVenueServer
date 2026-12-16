@@ -37,6 +37,11 @@ async def start_email_login(
         raise HTTPException(status_code=403, detail="use issued club login and password")
     if not payload.consent_accepted:
         raise HTTPException(status_code=400, detail="personal data consent is required")
+    # Without login SMTP no code can ever be sent: answer before any lock or
+    # account lookup, so an unconfigured install does not reveal addresses.
+    host, _, username, password = settings.login_smtp
+    if not host or not username or not password.strip():
+        raise HTTPException(status_code=503, detail="email delivery is not configured")
     email = normalize_email(payload.email)
     client_ip = request.client.host if request.client else None
     # Serialize each IP before its mailbox: limits hold across API workers.
@@ -47,9 +52,6 @@ async def start_email_login(
     owner_id = current_user.id if current_user else None
     player = await registered_player(session, User.email, email, owner_id=owner_id)
     verifying = player.email_verified_at is None
-    host, _, username, password = settings.login_smtp
-    if not host or not username or not password.strip():
-        raise HTTPException(status_code=503, detail="email delivery is not configured")
     now = utcnow()
     limits = [
         (EmailAuthChallenge.email == email, 60, 1),
