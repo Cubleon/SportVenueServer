@@ -42,11 +42,13 @@ class EmailAuthTests(unittest.IsolatedAsyncioTestCase):
                     if statement and statement != "COMMIT" and not statement.endswith("BEGIN"):
                         await conn.execute(text(statement))
             await init_db.upgrade_club_accounts(conn)
+            await init_db.upgrade_contact_verification(conn)
         self.sessions = async_sessionmaker(self.engine, expire_on_commit=False)
         async with self.sessions() as session:
             session.add(City(id="moscow", name="Москва", center_lat=55.75, center_lng=37.62))
             session.add(User(phone="+79000000001", email="sportvenue@gmail.com", login="email-player",
-                password_hash=_PLAYER_PASSWORD_HASH, name="Анна", last_name="Иванова", city_id="moscow"))
+                password_hash=_PLAYER_PASSWORD_HASH, name="Анна", last_name="Иванова", city_id="moscow",
+                phone_verified_at=utcnow(), email_verified_at=utcnow()))
             await session.commit()
 
         async def session_dependency():
@@ -194,7 +196,8 @@ class EmailAuthTests(unittest.IsolatedAsyncioTestCase):
         async with self.sessions() as session:
             for i, email in enumerate([*[f"user{n}@gmail.com" for n in range(5)], "another@gmail.com"]):
                 session.add(User(login=f"mail-user-{i}", password_hash=_PLAYER_PASSWORD_HASH,
-                    phone=f"+7910000000{i}", email=email, name="Игрок", last_name="Тестовый"))
+                    phone=f"+7910000000{i}", email=email, name="Игрок", last_name="Тестовый",
+                phone_verified_at=utcnow(), email_verified_at=utcnow()))
             await session.commit()
         for i in range(5):
             self.assertEqual((await self.start(email=f"user{i}@gmail.com")).status_code, 201)

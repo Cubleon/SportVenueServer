@@ -42,6 +42,8 @@ def user_read(user: User) -> UserRead:
         club_name=user.club_name,
         phone=user.phone,
         email=user.email,
+        phone_verified=user.phone_verified_at is not None,
+        email_verified=user.email_verified_at is not None,
         login=user.login,
         name=user.name,
         last_name=user.last_name,

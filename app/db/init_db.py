@@ -47,6 +47,7 @@ async def init_database() -> None:
             )
             await upgrade_payments(conn)
             await upgrade_booking_terms(conn)
+            await upgrade_contact_verification(conn)
 
         # Text-based ALTER statements do not invalidate asyncpg prepared
         # statements on other pooled connections. Reconnect after upgrades.
@@ -137,6 +138,11 @@ async def upgrade_player_registration(conn) -> None:
     for name, column_type in [("login", "VARCHAR(64)"), ("password_hash", "VARCHAR(256)")]:
         await conn.execute(text(f"ALTER TABLE users ADD COLUMN IF NOT EXISTS {name} {column_type}"))
     await conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_login ON users (login)"))
+
+
+async def upgrade_contact_verification(conn) -> None:
+    sql = (Path(__file__).resolve().parents[2] / "migrations/011_contact_verification.sql").read_text()
+    await conn.execute(text(sql))
 
 
 async def upgrade_booking_terms(conn) -> None:

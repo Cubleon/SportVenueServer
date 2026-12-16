@@ -16,6 +16,7 @@ from app.db.session import get_session
 from app.domain.enums import AccountType
 from app.models import ClubLoginAttempt, RefreshToken, RegistrationAttempt, User
 from app.schemas import ClubLoginIn, RegisterIn, TokenPair
+from app.services.player_accounts import release_unverified_contact, verified_contact_taken
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 _DEVELOPER_PASSWORD_HASH = hash_club_password("password")
@@ -53,15 +54,21 @@ async def register(
     for key in sorted([f"login:{payload.login}", f"phone:{payload.phone}", f"email:{payload.email}"]):
         await session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
                               {"key": f"registration:{key}"})
-    for condition, detail in [
-        (or_(User.login == payload.login, User.club_login == payload.login,
-             User.moderator_login == payload.login), "login already registered"),
-        ((User.phone == payload.phone) & (User.account_type == AccountType.player), "phone already registered"),
-        ((User.email == payload.email) & (User.account_type == AccountType.player), "email already registered"),
-    ]:
-        if await session.scalar(select(User.id).where(condition).limit(1)) is not None:
+    if await session.scalar(select(User.id).where(or_(
+            User.login == payload.login, User.club_login == payload.login,
+            User.moderator_login == payload.login)).limit(1)) is not None:
+        await session.commit()
+        raise HTTPException(409, "login already registered")
+    # Contacts are stored unverified, so only a verified owner blocks them.
+    # An unverified holder may be someone who typed another person's number
+    # or address: release it to the newcomer, who has to verify it too.
+    for field, value, detail in [(User.phone, payload.phone, "phone already registered"),
+                                 (User.email, payload.email, "email already registered")]:
+        if await verified_contact_taken(session, field, value):
             await session.commit()
             raise HTTPException(409, detail)
+    for field, value in [(User.phone, payload.phone), (User.email, payload.email)]:
+        await release_unverified_contact(session, field, value)
     encoded = await asyncio.to_thread(hash_club_password, payload.password)
     user = User(
         account_type=AccountType.player, login=payload.login, password_hash=encoded,
