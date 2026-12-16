@@ -13,11 +13,11 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.api import auth, bookings, catalog, club, club_auth, email_auth, games, users
-from app.core.security import create_access_token, decode_token, utcnow
+from app.core.security import create_access_token, create_refresh_token, decode_token, utcnow
 from app.db import init_db
 from app.db.session import Base, get_session
 from app.domain.enums import AccountType
-from app.models import City, Club, EmailAuthChallenge, PhoneCallChallenge, Sport, User, Venue
+from app.models import City, Club, EmailAuthChallenge, PhoneCallChallenge, RefreshToken, Sport, User, Venue
 from app.services.sms_ru import CallCheck, CallStatus
 
 
@@ -100,6 +100,25 @@ class ClubAccountFixture(unittest.IsolatedAsyncioTestCase):
 
 
 class ClubAccountTests(ClubAccountFixture):
+    async def test_logout_revokes_only_the_presented_refresh_token(self):
+        user_id = self.ids['player']
+        async with self.sessions() as session:
+            tokens = []
+            for _ in range(2):
+                token, token_hash, expires_at = create_refresh_token(str(user_id))
+                session.add(RefreshToken(user_id=user_id, token_hash=token_hash, expires_at=expires_at))
+                tokens.append({'refresh_token': token})
+            await session.commit()
+
+        invalid = await self.client.post('auth/logout', json={'refresh_token': 'invalid'})
+        self.assertEqual(invalid.status_code, 401)
+        for _ in range(2):
+            logged_out = await self.client.post('auth/logout', json=tokens[0])
+            self.assertEqual(logged_out.status_code, 204, logged_out.text)
+            self.assertEqual(logged_out.content, b'')
+        self.assertEqual((await self.client.post('auth/refresh', json=tokens[0])).status_code, 401)
+        self.assertEqual((await self.client.post('auth/refresh', json=tokens[1])).status_code, 200)
+
     async def test_owner_catalogue_is_public_and_accounts_cannot_edit_other_clubs(self):
         venue = await self.create_catalogue()
         self.assertEqual(venue["cancellation_policy"], "За сутки")

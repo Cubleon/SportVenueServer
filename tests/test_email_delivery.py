@@ -15,7 +15,7 @@ from app.services import email
 class EmailDeliveryTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.config_patch = patch.object(email, "settings", replace(
-            email.settings, smtp_host="smtp.gmail.com", smtp_port=587,
+            email.settings, environment="local", login_smtp_host="", smtp_host="smtp.gmail.com", smtp_port=587,
             smtp_username="sender@gmail.com", smtp_password="abcd efgh ijkl mnop", smtp_from_name="SportVenue",
         ))
         self.config_patch.start()

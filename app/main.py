@@ -12,6 +12,7 @@ from app.services.payment_worker import payment_worker
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    settings.validate_startup()
     await init_database()
     worker = asyncio.create_task(payment_worker()) if settings.payment_worker_enabled else None
     try:

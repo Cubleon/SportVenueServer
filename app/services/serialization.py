@@ -174,7 +174,7 @@ def booking_read(booking: Booking, viewer: User | None = None) -> BookingRead:
         share_price=booking.share_price,
         payment_mode=booking.payment_mode,
         status=booking.status,
-        invite_token=booking.invite_token,
+        invite_token=booking.invite_token if viewer and viewer.id == booking.organizer_id else None,
         expires_at=booking.expires_at,
         deadline_at=booking.deadline_at,
         free_cancel_until=booking.free_cancel_until,
@@ -238,7 +238,7 @@ def game_read(game: Game, viewer: User | None = None) -> GameRead:
         gender_filter=game.gender_filter,
         price_per_person=player_price if game.booking.payment_mode == PaymentMode.split else 0,
         status=game.status,
-        invite_token=game.invite_token,
+        invite_token=game.invite_token if viewer and viewer.id == game.organizer_id else None,
         participants=[participant_read(participant, viewer) for participant in game.participants
                       if participant.status in {ParticipantStatus.joined, ParticipantStatus.pending}],
         created_at=game.created_at,

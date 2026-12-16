@@ -160,7 +160,8 @@ class ClubDeletionTests(ClubAccountFixture):
         self.assertEqual((await self.client.get(f"games/{game['id']}")).status_code, 401)
         self.assertEqual((await self.client.get(f"games/{game['id']}", headers=outsiders)).status_code, 200)
         self.assertEqual((await self.client.post(f"games/{game['id']}/join", headers=outsiders, json={})).status_code, 409)
-        self.assertEqual((await self.client.post(f"bookings/{booking_id}/shares", headers=outsiders, json={})).status_code, 409)
+        self.assertEqual((await self.client.post(f"bookings/{booking_id}/shares", headers=outsiders,
+                                                json={'invite_token': game['invite_token']})).status_code, 409)
 
     async def test_migration_and_auto_upgrade_are_repeatable_and_preserve_deletions(self):
         await self.create_catalogue()

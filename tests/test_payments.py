@@ -47,7 +47,8 @@ class PaymentTests(ClubAccountFixture):
         return result.json()
 
     async def join(self, booking, role='other_player'):
-        return await self.client.post(f"bookings/{booking['id']}/shares", headers=self.headers[role])
+        return await self.client.post(f"bookings/{booking['id']}/shares", headers=self.headers[role],
+                                      json={'invite_token': booking['invite_token']})
 
     async def claim(self, booking, share_id, role='player'):
         return await self.client.post(f"bookings/{booking['id']}/shares/{share_id}/claim",
@@ -56,8 +57,9 @@ class PaymentTests(ClubAccountFixture):
     async def admin(self, share_id, action='confirm', **body):
         return await self.client.post(f'admin/shares/{share_id}/{action}', headers=self.headers['admin'], json=body)
 
-    async def get_booking(self, booking, role='player'):
-        return await self.client.get(f"bookings/{booking['id']}", headers=self.headers[role])
+    async def get_booking(self, booking, role='player', invite_token=None):
+        return await self.client.get(f"bookings/{booking['id']}", headers=self.headers.get(role),
+                                     params={'invite_token': invite_token} if invite_token else None)
 
     async def club_decision(self, booking, status='confirmed', role='owner'):
         return await self.client.post(f"club/bookings/{booking['id']}/decision", headers=self.headers[role],
@@ -78,12 +80,23 @@ class PaymentTests(ClubAccountFixture):
         self.assertEqual(booking['my_share_id'], booking['shares'][0]['id'])
         self.assertEqual(booking['status'], 'collecting_shares')
         self.assertEqual(len({s['code'] for s in booking['shares']}), 3)
-        stranger = (await self.get_booking(booking, 'third')).json()
+        for role in ('third', 'owner', None):
+            self.assertEqual((await self.get_booking(booking, role)).status_code, 404)
+            self.assertEqual((await self.get_booking(booking, role, 'wrong')).status_code, 404)
+        self.assertEqual((await self.get_booking(booking, None, booking['invite_token'])).status_code, 200)
+        stranger = (await self.get_booking(booking, 'third', booking['invite_token'])).json()
+        self.assertNotIn('invite_token', stranger)
         self.assertIsNone(stranger['my_share_id'])
         self.assertTrue(all(s['code'] is None for s in stranger['shares']))
         self.assertIsNone(stranger['shares'][1]['user_id'])
+        for body in (None, {}, {'invite_token': ''}, {'invite_token': 'wrong'}, {'invite_token': 'чужой'}):
+            denied = await self.client.post(f"bookings/{booking['id']}/shares", headers=self.headers['third'], json=body)
+            self.assertEqual(denied.status_code, 403, denied.text)
         joined = await self.join(booking)
         self.assertEqual(joined.status_code, 201, joined.text)
+        joined_detail = await self.get_booking(booking, 'other_player')
+        self.assertEqual(joined_detail.status_code, 200, joined_detail.text)
+        self.assertNotIn('invite_token', joined_detail.json())
         self.assertEqual((await self.join(booking, 'third')).status_code, 201)
         self.assertEqual((await self.get_booking(booking)).json()['status'], 'collecting_shares')
         self.assertEqual((await self.join(booking)).status_code, 409)
@@ -221,7 +234,7 @@ class PaymentTests(ClubAccountFixture):
 
     async def test_game_booking_links_approval_capacity_and_reapplication(self):
         game = await self.game(type='approval', capacity=2)
-        booking = {'id': game['booking_id']}
+        booking = {'id': game['booking_id'], 'invite_token': game['invite_token']}
         self.assertEqual(game['my_share']['status'], 'unpaid')
         self.assertEqual((await self.join(booking)).status_code, 201)
         pending = await self.client.get(f"games/{game['id']}", headers=self.headers['other_player'])
@@ -245,7 +258,9 @@ class PaymentTests(ClubAccountFixture):
 
     async def test_open_game_join_via_booking_creates_participant_and_cancel_hides_feed(self):
         game = await self.game()
-        booking = {'id': game['booking_id']}
+        booking = {'id': game['booking_id'], 'invite_token': game['invite_token']}
+        denied = await self.client.post(f"bookings/{booking['id']}/shares", headers=self.headers['other_player'])
+        self.assertEqual(denied.status_code, 403, denied.text)
         joined = await self.join(booking)
         self.assertEqual(joined.status_code, 201, joined.text)
         detail = (await self.client.get(f"games/{game['id']}", headers=self.headers['other_player'])).json()
@@ -352,7 +367,7 @@ class PaymentTests(ClubAccountFixture):
                 await payment_worker.send_pending_emails(self.sessions)
             await payment_worker.send_pending_emails(self.sessions)
             self.assertEqual(send.await_count, 1)
-            self.assertIn(f'/#/booking/{booking["id"]}', send.await_args.args[2])
+            self.assertIn('/#/admin/payments', send.await_args.args[2])
             self.assertIn('Москва', send.await_args.args[2])
         self.assertEqual((await self.get_booking(booking)).json()['shares'][0]['status'], 'pending_confirmation')
 
@@ -537,8 +552,16 @@ class PaymentTests(ClubAccountFixture):
             return (await self.client.get(f"games/{game['id']}", headers=self.headers[role])).json()
 
         self.assertIsNone((await game_for('other_player'))['participants'][0]['initial'])
-        self.assertIsNotNone((await game_for('player'))['participants'][0]['name'])
-        self.assertIsNone((await self.get_booking(booking, 'other_player')).json()['shares'][0]['name'])
+        self.assertNotIn('invite_token', await game_for('other_player'))
+        organizer_game = await game_for('player')
+        self.assertIsNotNone(organizer_game['participants'][0]['name'])
+        self.assertEqual(organizer_game['invite_token'], game['invite_token'])
+        organizer_feed = (await self.client.get('games', headers=self.headers['player'])).json()
+        self.assertEqual(organizer_feed[0]['invite_token'], game['invite_token'])
+        outsider_feed = (await self.client.get('games', headers=self.headers['other_player'])).json()
+        self.assertNotIn('invite_token', outsider_feed[0])
+        invited = await self.get_booking(booking, 'other_player', game['invite_token'])
+        self.assertIsNone(invited.json()['shares'][0]['name'])
         for visibility in (True, False):
             result = await self.client.patch('me', headers=self.headers['player'],
                                              json={'show_public_profile': visibility})
@@ -547,6 +570,7 @@ class PaymentTests(ClubAccountFixture):
             self.assertEqual((await game_for('other_player'))['participants'][0]['name'] is not None, visibility)
             anonymous = (await self.client.get('games')).json()
             self.assertIsNone(anonymous[0]['participants'][0]['name'])
+            self.assertNotIn('invite_token', anonymous[0])
         async with self.sessions() as session:
             logs = list(await session.scalars(select(AuditLog).where(AuditLog.action == 'profile.visibility')
                                              .order_by(AuditLog.created_at)))

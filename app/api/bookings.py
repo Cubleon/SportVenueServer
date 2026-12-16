@@ -1,25 +1,27 @@
 from datetime import timedelta
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.dependencies import get_current_player, get_current_user
+from app.core.dependencies import get_current_player, get_optional_current_user
 from app.db.session import get_session
-from app.domain.enums import BookingStatus, PaymentMode, ShareStatus, SlotStatus
+from app.domain.enums import BookingStatus, ParticipantStatus, PaymentMode, ShareStatus, SlotStatus
 from app.models import Booking, BookingShare, User
 from app.schemas import BookingCreateIn, BookingJoinShareIn, BookingRead, ShareClaimIn
 from app.services import payments
 from app.services.serialization import booking_read
 from app.services.slots import ensure_slot_available, get_venue_or_404
-from app.services.workflows import load_booking, new_invite_token
+from app.services.workflows import load_booking, matches_booking_invite, new_invite_token
 
 router = APIRouter(prefix="/bookings", tags=["bookings"])
 
 
 @router.get("", response_model=list[BookingRead])
-async def list_bookings(user: User = Depends(get_current_player), session: AsyncSession = Depends(get_session)):
+async def list_bookings(response: Response, user: User = Depends(get_current_player),
+                        session: AsyncSession = Depends(get_session)):
+    response.headers["Cache-Control"] = "private, no-store"
     ids = list(await session.scalars(select(Booking.id).where(or_(
         Booking.organizer_id == user.id, Booking.shares.any(BookingShare.user_id == user.id),
     )).order_by(Booking.created_at.desc())))
@@ -60,10 +62,23 @@ async def create_booking(payload: BookingCreateIn, user: User = Depends(get_curr
 
 
 @router.get("/{booking_id}", response_model=BookingRead)
-async def get_booking(booking_id: UUID, user: User = Depends(get_current_user),
+async def get_booking(booking_id: UUID, response: Response,
+                      invite_token: str | None = Query(default=None, max_length=80),
+                      user: User | None = Depends(get_optional_current_user),
                       session: AsyncSession = Depends(get_session)):
     booking = await payments.locked_booking(session, booking_id)
+    participant = user is not None and (
+        booking.organizer_id == user.id
+        or any(share.user_id == user.id for share in booking.shares)
+        or (booking.game is not None and any(
+            player.user_id == user.id and player.status == ParticipantStatus.joined
+            for player in booking.game.participants
+        ))
+    )
+    if not participant and not matches_booking_invite(booking, invite_token):
+        raise HTTPException(404, "Бронь не найдена")
     await session.commit()
+    response.headers["Cache-Control"] = "private, no-store"
     return booking_read(booking, user)
 
 
@@ -71,13 +86,13 @@ async def get_booking(booking_id: UUID, user: User = Depends(get_current_user),
 async def join_booking_share(booking_id: UUID, payload: BookingJoinShareIn | None = None,
                              user: User = Depends(get_current_player), session: AsyncSession = Depends(get_session)):
     booking = await payments.locked_booking(session, booking_id)
-    await payments.require_joinable(session, booking)
+    invite_token = payload.invite_token if payload else None
     if booking.game:
-        await payments.join_game_booking(session, booking, user,
-            invite_token=payload.invite_token if payload else None, via_booking=True)
+        await payments.join_game_booking(session, booking, user, invite_token=invite_token, via_booking=True)
     else:
-        if payload and payload.invite_token and payload.invite_token != booking.invite_token:
+        if not matches_booking_invite(booking, invite_token):
             raise HTTPException(403, "Неверная ссылка приглашения")
+        await payments.require_joinable(session, booking)
         await payments.assign_share(session, booking, user)
     await session.commit()
     return booking_read(await load_booking(session, booking_id, populate_existing=True), user)

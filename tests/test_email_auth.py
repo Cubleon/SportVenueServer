@@ -61,7 +61,8 @@ class EmailAuthTests(unittest.IsolatedAsyncioTestCase):
         self.mail_patch = patch.object(email_auth, "send_login_code", return_value="provider-email-id")
         self.mail = self.mail_patch.start()
         self.config_patch = patch.object(email_auth, "settings", replace(
-            email_auth.settings, smtp_username="sender@gmail.com", smtp_password="test-app-password",
+            email_auth.settings, environment="local", login_smtp_host="",
+            smtp_username="sender@gmail.com", smtp_password="test-app-password",
         ))
         self.config_patch.start()
 

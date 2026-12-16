@@ -6,12 +6,27 @@ FastAPI backend for the SportVenue MVP: phone and email login, sports preference
 
 ```bash
 cp .env.example .env
+```
+
+For local development set `ENVIRONMENT=local` in `.env`. Set
+`DEV_AUTH_ENABLED=true` to use developer sign-in, and set
+`CORS_ORIGINS` to the web client's origin when it runs on a separate port.
+
+```bash
 docker compose up --build
 ```
 
 API docs: `http://localhost:8000/docs`
 
 Health check: `GET http://localhost:8000/api/v1/health`
+
+The API defaults to `ENVIRONMENT=production` with developer sign-in and
+local test accounts disabled. Production startup requires a custom random
+`JWT_SECRET` and rejects wildcards in `CORS_ORIGINS`. Set that variable to a
+comma-separated list of allowed web origins. An empty value disables
+cross-origin browser requests. Compose makes PostgreSQL available to the API
+inside the Compose network. Use `docker compose exec db psql -U sportvenue` for
+local database access.
 
 ## Main Flow
 
@@ -35,6 +50,10 @@ and confirming a challenge. Unknown contacts return 404 `registration required`
 without calling the providers or creating users. All three methods issue tokens
 for the same user ID; `GET /me` includes `login` and the registration identity,
 never the password/hash. Account deletion clears both credentials and contacts.
+
+`POST /api/v1/auth/logout` accepts `{"refresh_token": "…"}` and returns 204.
+It revokes the supplied refresh token. The access token expires on its usual
+schedule (`ACCESS_TOKEN_MINUTES`, 15 minutes by default).
 
 Apply `migrations/009_player_registration.sql` after 001–008 if
 `AUTO_CREATE_TABLES=false`. The migration is repeatable and never deletes data;
@@ -248,7 +267,7 @@ never overwritten by this command; duplicate usernames are rejected.
 
 Local development (`ENVIRONMENT=local`, `development`, or `dev`) includes a
 persistent test account with login **`club`** and password **`password`** when
-`AUTO_SEED=true` and `LOCAL_TEST_CLUB_ENABLED=true` (both local defaults).
+`AUTO_SEED=true` and an explicit `LOCAL_TEST_CLUB_ENABLED=true`.
 Its `club_name` starts empty so first sign-in opens club-name setup. Startup
 never resets an existing password, club name, or other account data. Set
 `LOCAL_TEST_CLUB_ENABLED=false` to skip this account. The seed is never enabled
@@ -524,11 +543,15 @@ Player endpoints return the complete booking:
 
 | Endpoint | Behavior |
 | --- | --- |
-| `GET /bookings/{id}` | Any signed-in reader can open the link; private codes stay hidden |
-| `POST /bookings/{id}/shares` | Occupy an open place; approval games create a pending request |
+| `GET /bookings/{id}` | Available to the organizer, booking participants and readers with a valid `?invite_token=…` |
+| `POST /bookings/{id}/shares` | Requires player sign-in and `{"invite_token":"…"}`; approval games create a pending request |
 | `POST /bookings/{id}/shares/{share_id}/claim` | `unpaid`/`not_found` → `pending_confirmation`; optional `payer_name` |
 | `POST /bookings/{id}/shares/{share_id}/release` | Release an unpaid/not-found place; organizer cancels the entire booking |
 | `POST /bookings/{id}/cancel` | Organizer cancels and creates required refunds atomically |
+
+Booking responses include `invite_token` for the organizer. The game list
+and detail return the game `invite_token` for the organizer. A game invitation
+also works for the booking attached to that game.
 
 Administrator endpoints return a queue row with the player, amount, code,
 payer name, note, venue, starts_at and booking deadline:
@@ -627,7 +650,7 @@ without rolling back payments. Each event gets at most one SMTP attempt, even
 across restarts/workers; `attempted_at`/`sent_at` distinguish failed attempts.
 An interrupted process between recording an attempt and SMTP delivery can lose
 that email; payment status and the administrator queue remain authoritative.
-Messages include Moscow time and `PUBLIC_APP_URL/#/booking/{id}`. Unconfigured
+Messages include Moscow time and `PUBLIC_APP_URL/#/admin/payments`. Unconfigured
 email waits in the event table until an administrator address is configured.
 
 `DELETE /me` returns 204 for player accounts. It cancels upcoming organized

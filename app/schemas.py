@@ -5,7 +5,7 @@ from typing import Literal
 from app.services.sms_ru import CallStatus
 from app.core.security import normalize_club_login, normalize_email, normalize_phone
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer, model_validator
 
 from app.domain.enums import (
     AccountType,
@@ -241,7 +241,18 @@ class BookingShareRead(APIModel):
     created_at: datetime
 
 
-class BookingRead(APIModel):
+class InviteTokenRead(APIModel):
+    invite_token: str | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize_invite_token(self, handler):
+        data = handler(self)
+        if self.invite_token is None:
+            data.pop("invite_token", None)
+        return data
+
+
+class BookingRead(InviteTokenRead):
     id: UUID
     organizer_id: UUID
     venue: VenueRead
@@ -251,7 +262,6 @@ class BookingRead(APIModel):
     share_price: int
     payment_mode: PaymentMode
     status: BookingStatus
-    invite_token: str
     expires_at: datetime | None = None
     deadline_at: datetime
     free_cancel_until: datetime | None = None
@@ -285,7 +295,7 @@ class GameParticipantRead(APIModel):
     joined_at: datetime
 
 
-class GameRead(APIModel):
+class GameRead(InviteTokenRead):
     id: UUID
     organizer_id: UUID
     payment: GamePayment
@@ -305,7 +315,6 @@ class GameRead(APIModel):
     gender_filter: GenderFilter
     price_per_person: int
     status: GameStatus
-    invite_token: str
     participants: list[GameParticipantRead]
     created_at: datetime
 

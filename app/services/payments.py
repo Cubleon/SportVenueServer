@@ -15,7 +15,7 @@ from app.domain.enums import (
 )
 from app.models import AuditLog, BookingShare, GameParticipant, Notification, PaymentEmailEvent
 from app.services.slots import lock_venue_record
-from app.services.workflows import load_booking
+from app.services.workflows import load_booking, matches_booking_invite
 
 ACTIVE = {BookingStatus.collecting_shares, BookingStatus.awaiting_confirmation}
 TERMINAL = {BookingStatus.cancelled, BookingStatus.expired}
@@ -271,10 +271,10 @@ async def assign_share(session, booking, user):
 
 async def join_game_booking(session, booking, user, *, invite_token=None, via_booking=False):
     game = booking.game
+    if (via_booking or game.type == GameType.closed) and not matches_booking_invite(booking, invite_token):
+        raise HTTPException(403, "Неверная ссылка приглашения")
     await require_joinable(session, booking)
     ensure_gender_allowed(game, user)
-    if game.type == GameType.closed and invite_token not in {game.invite_token, booking.invite_token}:
-        raise HTTPException(403, "Неверная ссылка приглашения")
     existing = next((p for p in game.participants if p.user_id == user.id), None)
     if existing and existing.status in {ParticipantStatus.joined, ParticipantStatus.pending}:
         if via_booking:

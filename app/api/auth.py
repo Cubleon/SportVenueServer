@@ -1,7 +1,7 @@
 from datetime import timedelta
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.dialects.postgresql import insert
@@ -248,3 +248,24 @@ async def refresh_tokens(payload: RefreshTokenIn, session: AsyncSession = Depend
     )
     await session.commit()
     return TokenPair(access_token=access_token, refresh_token=refresh_token, expires_at=expires_at)
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+async def logout(payload: RefreshTokenIn, session: AsyncSession = Depends(get_session)) -> Response:
+    try:
+        decoded = decode_token(payload.refresh_token, "refresh")
+        user_id = uuid.UUID(decoded["sub"])
+    except (TokenError, ValueError) as exc:
+        raise HTTPException(status_code=401, detail="invalid refresh token") from exc
+
+    await session.execute(
+        update(RefreshToken)
+        .where(
+            RefreshToken.user_id == user_id,
+            RefreshToken.token_hash == hash_secret(payload.refresh_token),
+            RefreshToken.revoked_at.is_(None),
+        )
+        .values(revoked_at=utcnow())
+    )
+    await session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

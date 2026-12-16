@@ -1,3 +1,4 @@
+from secrets import compare_digest
 from uuid import uuid4
 
 from sqlalchemy import select
@@ -10,6 +11,15 @@ from app.models import Booking, BookingShare, Game, GameParticipant, Venue
 
 def new_invite_token(prefix: str) -> str:
     return f"{prefix}_{uuid4().hex}"
+
+
+def matches_booking_invite(booking: Booking, invite_token: str | None) -> bool:
+    if not invite_token:
+        return False
+    token = invite_token.encode()
+    return compare_digest(token, booking.invite_token.encode()) or (
+        booking.game is not None and compare_digest(token, booking.game.invite_token.encode())
+    )
 
 
 async def load_booking(session: AsyncSession, booking_id, *, populate_existing=False) -> Booking | None:

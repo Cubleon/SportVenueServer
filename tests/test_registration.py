@@ -26,7 +26,8 @@ class RegistrationTests(ClubAccountFixture):
             patch.object(auth, "get_call_status", return_value=CallStatus.confirmed),
             patch.object(email_auth, "send_login_code", return_value="test-email"),
             patch.object(email_auth, "settings", replace(
-                email_auth.settings, smtp_username="sender@example.test", smtp_password="test-password")),
+                email_auth.settings, environment="local", login_smtp_host="",
+                smtp_username="sender@example.test", smtp_password="test-password")),
         ]
         self.call, self.call_status, self.mail, _ = [item.start() for item in self.patches]
         self.payload = dict(login=" New.Player ", password="new-password", phone="8 (999) 123-45-67",

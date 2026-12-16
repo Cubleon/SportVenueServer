@@ -1,7 +1,7 @@
 from datetime import date, datetime, time, timedelta, timezone
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,11 +21,12 @@ router = APIRouter(prefix="/games", tags=["games"])
 
 
 @router.get("", response_model=list[GameRead])
-async def list_games(sport_id: str | None = None, date_from: date | None = None,
+async def list_games(response: Response, sport_id: str | None = None, date_from: date | None = None,
                      date_to: date | None = None, type: GameType | None = None,
                      gender_filter: GenderFilter | None = None, available_only: bool = True,
                      include_my_history: bool = False, current_user: User | None = Depends(get_optional_current_user),
                      session: AsyncSession = Depends(get_session)):
+    response.headers["Cache-Control"] = "private, no-store"
     if include_my_history:
         if current_user is None:
             raise HTTPException(401, "Требуется вход")
@@ -112,9 +113,11 @@ async def game_booking(session, game_id):
 
 
 @router.get("/{game_id}", response_model=GameRead)
-async def get_game(game_id: UUID, user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session)):
+async def get_game(game_id: UUID, response: Response, user: User = Depends(get_current_user),
+                   session: AsyncSession = Depends(get_session)):
     booking = await game_booking(session, game_id)
     await session.commit()
+    response.headers["Cache-Control"] = "private, no-store"
     return game_read(booking.game, user)
 
 

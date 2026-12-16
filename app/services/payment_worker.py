@@ -51,7 +51,7 @@ def email_content(event, booking):
                           else "ожидаются расходы клуба")
                 body.append(f"{user.name if user and user.name else 'Удалённый аккаунт'}; "
                     f"{user.phone if user and user.phone else 'телефон не указан'}; {amount}; {share.code}")
-    body.append(f"{settings.public_app_url.rstrip('/')}/#/booking/{booking.id}")
+    body.append(f"{settings.public_app_url.rstrip('/')}/#/admin/payments")
     return subject, "\n".join(body)
 
 

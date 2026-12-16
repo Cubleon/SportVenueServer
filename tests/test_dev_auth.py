@@ -11,12 +11,35 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.api import auth, users
+from app import main
+from app.core.config import DEFAULT_JWT_SECRET, EXAMPLE_JWT_SECRET
 from app.core.security import decode_token
 from app.db.session import Base, get_session
 from app.models import RefreshToken, User
 
 
 class DeveloperLoginGuardTests(unittest.IsolatedAsyncioTestCase):
+    async def test_production_startup_rejects_placeholders_and_wildcard_before_initializing_database(self):
+        config = replace(main.settings, environment=" PROD ", jwt_secret="a-custom-secret-for-tests",
+                         cors_origins="https://app.example.test", payment_worker_enabled=False)
+        for overrides, message in [
+            ({"jwt_secret": DEFAULT_JWT_SECRET}, "JWT_SECRET"),
+            ({"jwt_secret": EXAMPLE_JWT_SECRET}, "JWT_SECRET"),
+            ({"jwt_secret": " "}, "JWT_SECRET"),
+            ({"cors_origins": "*"}, "CORS_ORIGINS"),
+            ({"cors_origins": "https://app.example.test, *"}, "CORS_ORIGINS"),
+        ]:
+            with self.subTest(overrides=overrides), patch.object(main, "settings", replace(config, **overrides)), \
+                    patch.object(main, "init_database", new_callable=AsyncMock) as init:
+                with self.assertRaisesRegex(RuntimeError, message):
+                    async with main.lifespan(main.app):
+                        self.fail("production application started with unsafe configuration")
+                init.assert_not_awaited()
+
+        with patch.object(main, "settings", config), patch.object(main, "init_database", new_callable=AsyncMock) as init:
+            async with main.lifespan(main.app):
+                init.assert_awaited_once()
+
     async def test_disabled_outside_development_without_database_access(self):
         for environment, enabled in [
             ("production", True), ("PROD", True), ("staging", True),

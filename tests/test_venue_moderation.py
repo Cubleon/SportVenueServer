@@ -2,11 +2,12 @@ import asyncio
 from dataclasses import replace
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 from uuid import UUID
 
 from sqlalchemy import func, select, text
 
-from app.api import moderator_auth, venue_submissions
+from app.api import auth, moderator_auth, venue_submissions
 from app.core.config import Settings
 from app.core.security import hash_club_password, verify_club_password
 from app.db.init_db import upgrade_venue_moderation
@@ -102,10 +103,12 @@ class VenueModerationTests(ClubAccountFixture):
             self.assertEqual((await self.client.post('venue-submissions', headers=headers, json=self.payload)).status_code, expected)
             self.assertEqual((await self.client.get('venue-submissions', headers=headers)).status_code, expected)
         self.assertEqual((await self.client.get('club/clubs', headers=self.moderator_headers)).status_code, 403)
-        for path, payload in [('auth/dev', {'account_type': 'moderator'}),
-                              ('auth/call/start', {'account_type': 'moderator', 'phone': '+79991234567', 'consent_accepted': True}),
+        for path, payload in [('auth/call/start', {'account_type': 'moderator', 'phone': '+79991234567', 'consent_accepted': True}),
                               ('auth/email/start', {'account_type': 'moderator', 'email': 'test@example.com', 'consent_accepted': True})]:
             self.assertEqual((await self.client.post(path, json=payload)).status_code, 403)
+        with patch.object(auth, 'settings', replace(auth.settings, environment='local', dev_auth_enabled=True)):
+            denied = await self.client.post('auth/dev', json={'account_type': 'moderator'})
+        self.assertEqual(denied.status_code, 403)
         changed = await self.client.patch('me', headers=self.headers['player'], json={'account_type': 'moderator'})
         self.assertEqual(changed.json()['account_type'], 'player')
 
