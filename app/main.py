@@ -28,6 +28,9 @@ app = FastAPI(
     title=settings.app_name,
     version="0.1.0",
     lifespan=lifespan,
+    openapi_url="/openapi.json" if settings.api_docs_enabled else None,
+    docs_url="/docs" if settings.api_docs_enabled else None,
+    redoc_url="/redoc" if settings.api_docs_enabled else None,
 )
 
 app.add_middleware(

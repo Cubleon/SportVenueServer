@@ -1,11 +1,13 @@
-from sqlalchemy import text
+from sqlalchemy import and_, or_, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 from pathlib import Path
 
 from app.core.config import settings
 from app.db.session import AsyncSessionLocal, Base, engine
+from app.models import User
 from app.services.seed import seed_database
-from app.services.club_accounts import seed_local_test_club
-from app.services.moderator_accounts import seed_local_test_moderator
+from app.services.club_accounts import LOCAL_TEST_CLUB_USER_ID, seed_local_test_club
+from app.services.moderator_accounts import LOCAL_TEST_MODERATOR_USER_ID, seed_local_test_moderator
 
 
 async def init_database() -> None:
@@ -60,6 +62,30 @@ async def init_database() -> None:
                 await seed_local_test_club(session)
             if settings.allow_local_test_moderator:
                 await seed_local_test_moderator(session)
+            await reject_local_test_accounts(session)
+    else:
+        async with AsyncSession(engine) as session:
+            await reject_local_test_accounts(session)
+
+
+async def reject_local_test_accounts(session) -> None:
+    """Seeded local test logins are never removed, and their sign-in has no
+    environment check: refuse to serve them outside local development."""
+    if settings.environment.strip().lower() in {"local", "development", "dev"}:
+        return
+    if await session.scalar(text("SELECT to_regclass('users')")) is None:
+        return
+    found = list(await session.scalars(select(User.id).where(or_(
+        and_(User.id == LOCAL_TEST_CLUB_USER_ID, User.club_login == "club"),
+        and_(User.id == LOCAL_TEST_MODERATOR_USER_ID, User.moderator_login == "moderator"),
+    ))))
+    if found:
+        raise RuntimeError(
+            "The database still holds the local test club or moderator account "
+            f"({', '.join(str(user_id) for user_id in found)}), which is only for "
+            "ENVIRONMENT=local, development or dev. Remove its issued login before "
+            f"starting with ENVIRONMENT={settings.environment.strip() or '(empty)'}."
+        )
 
 
 async def upgrade_club_accounts(conn) -> None:
